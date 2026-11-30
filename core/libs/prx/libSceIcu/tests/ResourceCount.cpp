@@ -63,6 +63,8 @@ static_assert(sizeof(ResourceEntry) == 120);
 static_assert(sizeof(ResourceBundle) == 200);
 static_assert(std::is_same_v<decltype(&ures_countArrayItems_nid_postfix),
     std::int32_t (APS5_VABI*)(const UResourceBundle*, const char*, std::int32_t*)>);
+static_assert(std::is_same_v<decltype(&ures_getVersion_nid_postfix),
+    void (APS5_VABI*)(const UResourceBundle*, std::uint8_t*)>);
 
 [[noreturn]] void Fail(const char* message) {
     std::fprintf(stderr, "%s\n", message);
@@ -350,6 +352,84 @@ void Throws() {
     }, "invalid bundle did not throw");
 }
 
+void ResourceVersion() {
+    using Version = std::array<std::uint8_t, 4>;
+    constexpr Version untouched{91, 92, 93, 94};
+    Version version = untouched;
+    ures_getVersion_nid_postfix(nullptr, version.data());
+    Require(version == untouched, "null version bundle preserves output");
+    ures_getVersion_nid_postfix(reinterpret_cast<const UResourceBundle*>(1), nullptr);
+
+    std::array<std::int32_t, 96> root{};
+    PutKey(root, 0, "Version");
+    root[16] = 1;
+    root[17] = 0;
+    root[18] = 32;
+    constexpr char16_t versionText[] = u"78.1.4.52";
+    root[32] = static_cast<std::int32_t>(std::size(versionText) - 1);
+    std::memcpy(root.data() + 33, versionText, sizeof(versionText));
+    ResourceBundle bundle{};
+    bundle.resourceData.root = root.data();
+    bundle.resource = 0x40000010;
+    const auto* guest = reinterpret_cast<const UResourceBundle*>(&bundle);
+    ures_getVersion_nid_postfix(guest, version.data());
+    Require(version == Version{78, 1, 4, 52}, "length-prefixed version resource");
+
+    char cached[] = "6.5.3";
+    bundle.version = cached;
+    ures_getVersion_nid_postfix(guest, version.data());
+    Require(version == Version{6, 5, 3, 0}, "cached version takes precedence");
+    bundle.version = nullptr;
+
+    const std::array<std::uint16_t, 7> pool{0, 0xdc03, u'7', u'.', u'2', 0, 0};
+    root[18] = 0x60000001;
+    bundle.resourceData.poolStrings = pool.data();
+    bundle.resourceData.poolStringIndexLimit = static_cast<std::int32_t>(pool.size());
+    ures_getVersion_nid_postfix(guest, version.data());
+    Require(version == Version{7, 2, 0, 0}, "pooled explicit-length version resource");
+
+    const std::array<std::uint16_t, 4> malformedPool{0, 0xdfff, 0xffff, 0xffff};
+    bundle.resourceData.poolStrings = malformedPool.data();
+    RequireThrows([&] { ures_getVersion_nid_postfix(guest, version.data()); }, "negative version resource length throws");
+    Require(version == Version{7, 2, 0, 0}, "invalid version resource length preserves output");
+    bundle.resourceData.poolStrings = pool.data();
+
+    const std::array<std::uint16_t, 5> units{u'8', u'.', u'3', u'1', 0};
+    root[18] = 0x60000007;
+    bundle.resourceData.units16 = units.data();
+    ures_getVersion_nid_postfix(guest, version.data());
+    Require(version == Version{8, 31, 0, 0}, "local terminated version resource");
+
+    char rootName[] = "root";
+    ResourceEntry parent{};
+    parent.name = rootName;
+    parent.resourceData = bundle.resourceData;
+    parent.resourceData.rootResource = bundle.resource;
+    ResourceEntry child{};
+    child.parent = &parent;
+    bundle.resource = 0x40000000;
+    bundle.data = &child;
+    bundle.hasFallback = 1;
+    ures_getVersion_nid_postfix(guest, version.data());
+    Require(version == Version{8, 31, 0, 0}, "version from fallback parent");
+
+    bundle.hasFallback = 0;
+    ures_getVersion_nid_postfix(guest, version.data());
+    Require(version == Version{}, "missing version defaults to zero");
+    bundle.resource = 0x40000010;
+    root[18] = 0x30000001;
+    version = untouched;
+    RequireThrows([&] { ures_getVersion_nid_postfix(guest, version.data()); }, "version alias throws");
+    Require(version == untouched, "version alias preserves output");
+    RequireThrows([&] {
+        ures_getVersion_nid_postfix(reinterpret_cast<const UResourceBundle*>(1), version.data());
+    }, "unreadable version bundle throws");
+    bundle.resource = 0x40000000;
+    RequireThrows([&] {
+        ures_getVersion_nid_postfix(guest, reinterpret_cast<std::uint8_t*>(1));
+    }, "unwritable version destination throws");
+}
+
 } // namespace
 
 int main() {
@@ -359,4 +439,5 @@ int main() {
     TableAndTable16();
     Fallback();
     Throws();
+    ResourceVersion();
 }

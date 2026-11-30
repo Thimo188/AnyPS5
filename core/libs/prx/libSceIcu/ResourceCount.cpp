@@ -11,6 +11,7 @@
 
 #include "prx/libSceIcu/libSceIcu.hpp"
 #include "prx/libc/include/General.hpp"
+#include "unicode/uversion.h"
 #include <array>
 #include <cerrno>
 #include <cstddef>
@@ -19,6 +20,8 @@
 #include <limits>
 #include <string>
 #include <unordered_set>
+
+#undef uloc_getDefault
 
 namespace {
 
@@ -329,7 +332,84 @@ Selection Select(
     return {entry.resourceData, item.resource, status, true};
 }
 
+std::string ReadVersionText(const Selection& selected, const char* function) {
+    if (!selected.found || !selected.data.data) return {};
+    const auto& data = selected.data;
+    const auto offset = Offset(selected.resource);
+    const void* units;
+    std::uint32_t length;
+    switch (Type(selected.resource)) {
+    case String: {
+        if (offset == 0) return {};
+        const auto* address = AddElements(data.root, offset, sizeof(std::int32_t), function);
+        const auto size = Read<std::int32_t>(address, function);
+        if (size < 0) NotImplemented_nid_no_patch(function);
+        length = static_cast<std::uint32_t>(size);
+        units = AddBytes(address, sizeof(std::int32_t), function);
+        break;
+    }
+    case StringV2: {
+        if (data.poolStringIndexLimit < 0) NotImplemented_nid_no_patch(function);
+        const auto poolLimit = static_cast<std::uint32_t>(data.poolStringIndexLimit);
+        units = offset < poolLimit
+            ? AddElements(data.poolStrings, offset, sizeof(char16_t), function)
+            : AddElements(data.units16, offset - poolLimit, sizeof(char16_t), function);
+        const auto first = Read<char16_t>(units, function);
+        if (first < 0xdc00 || first > 0xdfff) {
+            length = std::numeric_limits<std::uint32_t>::max();
+        } else if (first < 0xdfef) {
+            length = first & 0x3ff;
+            units = AddElements(units, 1, sizeof(char16_t), function);
+        } else {
+            const auto second = Read<char16_t>(AddElements(units, 1, sizeof(char16_t), function), function);
+            if (first < 0xdfff) {
+                length = (static_cast<std::uint32_t>(first - 0xdfef) << 16) | second;
+                units = AddElements(units, 2, sizeof(char16_t), function);
+            } else {
+                const auto third = Read<char16_t>(AddElements(units, 2, sizeof(char16_t), function), function);
+                if (second > 0x7fff) NotImplemented_nid_no_patch(function);
+                length = (static_cast<std::uint32_t>(second) << 16) | third;
+                units = AddElements(units, 3, sizeof(char16_t), function);
+            }
+        }
+        break;
+    }
+    case Alias:
+        NotImplemented_nid_no_patch(function);
+    default:
+        return {};
+    }
+
+    std::string text;
+    for (std::uint32_t index = 0; index < length; ++index) {
+        const auto unit = Read<char16_t>(AddElements(units, index, sizeof(char16_t), function), function);
+        char character = 0;
+        u_UCharsToChars_nid_postfix(&unit, &character, 1);
+        if (character == '\0') break;
+        text.push_back(character);
+    }
+    return text;
+}
+
 } // namespace
+
+extern "C" void APS5_VABI ures_getVersion_nid_postfix(
+    const UResourceBundle* resourceBundle, std::uint8_t* versionInfo) {
+    if (!resourceBundle || !versionInfo) return;
+    const auto bundle = Read<GuestResourceBundle>(resourceBundle, __func__);
+    std::string version;
+    if (bundle.version) {
+        version = CopyText(bundle.version, __func__);
+    } else if (IsTable(Type(bundle.resource))) {
+        const std::string key = "Version";
+        version = ReadVersionText(Select(bundle, &key, 0, __func__), __func__);
+    }
+    UVersionInfo parsed{};
+    const int saved = errno;
+    u_versionFromString(parsed, version.c_str());
+    errno = saved;
+    if (!CopyOut(versionInfo, parsed, sizeof(parsed))) NotImplemented_nid_no_patch(__func__);
+}
 
 extern "C" std::int32_t APS5_VABI ures_countArrayItems_nid_postfix(
     const UResourceBundle* resourceBundle, const char* resourceKey, std::int32_t* status) {

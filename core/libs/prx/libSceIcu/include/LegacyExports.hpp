@@ -350,7 +350,7 @@ int APS5_VABI _ZN6icu_686Locale9getTaiwanEv_nid_postfix();
 int APS5_VABI _ZNK6icu_6816LocaleKeyFactory14getDisplayNameERKNS_13UnicodeStringERKNS_6LocaleERS1__nid_postfix();
 std::int8_t APS5_VABI uhash_compareUnicodeString_nid_postfix(Icu::Element left, Icu::Element right);
 int APS5_VABI sceIcuLegacyUnknown_7sukzrX_minus_FQ4_nid_no_patch();
-int APS5_VABI ures_getVersion_nid_postfix();
+void APS5_VABI ures_getVersion_nid_postfix(const UResourceBundle* resourceBundle, std::uint8_t* versionInfo);
 int APS5_VABI uprv_getStaticCurrencyName_nid_postfix();
 int APS5_VABI _ZNK6icu_6816ICULocaleService3getERKNS_6LocaleER10UErrorCode_nid_postfix();
 int APS5_VABI sceIcuLegacyUnknown_82gGpLMB0cI_nid_no_patch();
