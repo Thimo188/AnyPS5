@@ -84,28 +84,6 @@ const char* APS5_VABI ures_getLocale_nid_postfix(const UResourceBundle* bundle, 
     return ures_getLocaleInternal_nid_postfix(bundle, status);
 }
 
-std::int32_t APS5_VABI _ZNK6icu_6814ResourceBundle7getTypeEv_nid_postfix(const void* object) {
-    if (!object) APS5_INVALID_ARG_EX;
-    constexpr std::size_t resourcePointerOffset = 8;
-    const int savedErrno = errno;
-    const auto address = reinterpret_cast<std::uintptr_t>(object);
-    if (address > UINTPTR_MAX - resourcePointerOffset) NotImplemented_nid_no_patch(__func__);
-    const UResourceBundle* bundle = nullptr;
-    CopyIn(&bundle, reinterpret_cast<const void*>(address + resourcePointerOffset), sizeof(bundle), savedErrno,
-           __func__);
-    if (!bundle) return URES_NONE;
-
-    const auto bundleAddress = reinterpret_cast<std::uintptr_t>(bundle);
-    if (bundleAddress > UINTPTR_MAX - Icu68ResourceOffset) NotImplemented_nid_no_patch(__func__);
-    std::uint32_t resource = 0;
-    CopyIn(&resource, reinterpret_cast<const void*>(bundleAddress + Icu68ResourceOffset), sizeof(resource),
-           savedErrno, __func__);
-    constexpr std::array<UResType, 16> publicTypes{
-        URES_STRING, URES_BINARY, URES_TABLE, URES_ALIAS, URES_TABLE, URES_TABLE, URES_STRING, URES_INT,
-        URES_ARRAY, URES_ARRAY, URES_NONE, URES_NONE, URES_NONE, URES_NONE, URES_INT_VECTOR, URES_NONE};
-    return publicTypes[resource >> TypeShift];
-}
-
 std::uint32_t APS5_VABI ures_getUInt_nid_postfix(const UResourceBundle* resB, std::int32_t* status) {
     constexpr std::uint32_t failure = UINT32_MAX;
     if (!status) return failure;
@@ -129,6 +107,28 @@ std::uint32_t APS5_VABI ures_getUInt_nid_postfix(const UResourceBundle* resB, st
         return failure;
     }
     return resource & ValueMask;
+}
+
+std::int32_t APS5_VABI _ZNK6icu_6814ResourceBundle7getTypeEv_nid_postfix(const void* object) {
+    if (!object) APS5_INVALID_ARG_EX;
+    constexpr std::size_t resourcePointerOffset = 8;
+    const int savedErrno = errno;
+    const auto address = reinterpret_cast<std::uintptr_t>(object);
+    if (address > UINTPTR_MAX - resourcePointerOffset) NotImplemented_nid_no_patch(__func__);
+    const UResourceBundle* bundle = nullptr;
+    CopyIn(&bundle, reinterpret_cast<const void*>(address + resourcePointerOffset), sizeof(bundle), savedErrno,
+           __func__);
+    if (!bundle) return URES_NONE;
+
+    const auto bundleAddress = reinterpret_cast<std::uintptr_t>(bundle);
+    if (bundleAddress > UINTPTR_MAX - Icu68ResourceOffset) NotImplemented_nid_no_patch(__func__);
+    std::uint32_t resource = 0;
+    CopyIn(&resource, reinterpret_cast<const void*>(bundleAddress + Icu68ResourceOffset), sizeof(resource),
+           savedErrno, __func__);
+    constexpr std::array<UResType, 16> publicTypes{
+        URES_STRING, URES_BINARY, URES_TABLE, URES_ALIAS, URES_TABLE, URES_TABLE, URES_STRING, URES_INT,
+        URES_ARRAY, URES_ARRAY, URES_NONE, URES_NONE, URES_NONE, URES_NONE, URES_INT_VECTOR, URES_NONE};
+    return publicTypes[resource >> TypeShift];
 }
 
 }

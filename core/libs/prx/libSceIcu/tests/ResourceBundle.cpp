@@ -124,9 +124,6 @@ using IcuRecoveredTest::Require;
 using IcuRecoveredTest::RequireThrows;
 using LocaleGetter = const char* (APS5_VABI*)(const UResourceBundle*, std::int32_t*);
 
-static_assert(std::is_same_v<decltype(&ures_getLocale_nid_postfix), LocaleGetter>);
-static_assert(std::is_same_v<decltype(&ures_getLocaleInternal_nid_postfix), LocaleGetter>);
-
 void CheckCppBundleType() {
     using Getter = std::int32_t (APS5_VABI*)(const void*);
     static_assert(std::is_same_v<decltype(&_ZNK6icu_6814ResourceBundle7getTypeEv_nid_postfix), Getter>);
@@ -163,6 +160,9 @@ void CheckCppBundleType() {
     RequireThrows([&] { getType(&object); });
 }
 
+static_assert(std::is_same_v<decltype(&ures_getLocale_nid_postfix), LocaleGetter>);
+static_assert(std::is_same_v<decltype(&ures_getLocaleInternal_nid_postfix), LocaleGetter>);
+
 void CheckLocaleGetters() {
     const char name[] = "fr_FR";
     const char* entry = name;
@@ -196,7 +196,7 @@ void CheckLocaleGetters() {
 
 void CheckIcuResourceBundle() {
     UresClose::Run();
-    CheckCppBundleType();
     UresHasNext::Run();
+    CheckCppBundleType();
     CheckLocaleGetters();
 }
