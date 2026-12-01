@@ -413,6 +413,18 @@ void ResourceVersion() {
     ures_getVersion_nid_postfix(guest, version.data());
     Require(version == Version{8, 31, 0, 0}, "version from fallback parent");
 
+    std::array<std::int32_t, 96> childRoot{};
+    PutKey(childRoot, 0, "Version");
+    childRoot[16] = 1;
+    childRoot[17] = 0;
+    childRoot[18] = 0x7000002a;
+    bundle.resourceData.root = childRoot.data();
+    bundle.resource = 0x40000010;
+    ures_getVersion_nid_postfix(guest, version.data());
+    Require(version == Version{}, "non-string version shadows the parent version");
+
+    bundle.resourceData.root = root.data();
+    bundle.resource = 0x40000000;
     bundle.hasFallback = 0;
     ures_getVersion_nid_postfix(guest, version.data());
     Require(version == Version{}, "missing version defaults to zero");
