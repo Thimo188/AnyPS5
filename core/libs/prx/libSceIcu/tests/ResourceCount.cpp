@@ -64,10 +64,10 @@ static_assert(sizeof(ResourceData) == 64);
 static_assert(sizeof(ResourceEntry) == 120);
 static_assert(sizeof(ResourceBundle) == 200);
 static_assert(offsetof(ResourceBundle, index) == 188);
-static_assert(std::is_same_v<decltype(&ures_countArrayItems_nid_postfix),
-    std::int32_t (APS5_VABI*)(const UResourceBundle*, const char*, std::int32_t*)>);
 static_assert(std::is_same_v<decltype(&ures_resetIterator_nid_postfix),
     void (APS5_VABI*)(UResourceBundle*)>);
+static_assert(std::is_same_v<decltype(&ures_countArrayItems_nid_postfix),
+    std::int32_t (APS5_VABI*)(const UResourceBundle*, const char*, std::int32_t*)>);
 
 [[noreturn]] void Fail(const char* message) {
     std::fprintf(stderr, "%s\n", message);
