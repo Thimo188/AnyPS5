@@ -2,6 +2,7 @@
 #include "prx/libSceIcu/tests/RecoveredSignatureChecks.hpp"
 #include "uresimp.h"
 #include <array>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -14,6 +15,10 @@ namespace {
 
 std::int8_t NativeHasNext(const UResourceBundle* bundle) {
     return ures_hasNext(bundle);
+}
+
+std::int32_t NativeType(const UResourceBundle* bundle) {
+    return ures_getType(bundle);
 }
 
 void NativeInit(UResourceBundle* bundle) {
@@ -122,6 +127,42 @@ using LocaleGetter = const char* (APS5_VABI*)(const UResourceBundle*, std::int32
 static_assert(std::is_same_v<decltype(&ures_getLocale_nid_postfix), LocaleGetter>);
 static_assert(std::is_same_v<decltype(&ures_getLocaleInternal_nid_postfix), LocaleGetter>);
 
+void CheckCppBundleType() {
+    using Getter = std::int32_t (APS5_VABI*)(const void*);
+    static_assert(std::is_same_v<decltype(&_ZNK6icu_6814ResourceBundle7getTypeEv_nid_postfix), Getter>);
+    const Getter getType = _ZNK6icu_6814ResourceBundle7getTypeEv_nid_postfix;
+    struct GuestBundle {
+        std::array<std::byte, 172> prefix;
+        std::uint32_t resource;
+    };
+    struct GuestObject {
+        std::uintptr_t vtable;
+        const UResourceBundle* bundle;
+    };
+    static_assert(offsetof(GuestBundle, resource) == 172);
+    static_assert(offsetof(GuestObject, bundle) == 8);
+    GuestBundle guest{};
+    guest.prefix.fill(std::byte{0x5a});
+    GuestObject object{1, reinterpret_cast<const UResourceBundle*>(&guest)};
+    UResourceBundle native{};
+    NativeInit(&native);
+    for (std::uint32_t kind = 0; kind < 16; ++kind) {
+        guest.resource = native.fRes = (kind << 28) | 0x12345;
+        const int saved = errno;
+        errno = ERANGE;
+        const auto actual = getType(&object);
+        const auto after = errno;
+        errno = saved;
+        Require(actual == NativeType(&native) && after == ERANGE);
+    }
+    object.bundle = nullptr;
+    Require(getType(&object) == NativeType(nullptr));
+    RequireThrows([&] { getType(nullptr); });
+    RequireThrows([&] { getType(reinterpret_cast<const void*>(UINTPTR_MAX - 4)); });
+    object.bundle = reinterpret_cast<const UResourceBundle*>(UINTPTR_MAX - 100);
+    RequireThrows([&] { getType(&object); });
+}
+
 void CheckLocaleGetters() {
     const char name[] = "fr_FR";
     const char* entry = name;
@@ -155,6 +196,7 @@ void CheckLocaleGetters() {
 
 void CheckIcuResourceBundle() {
     UresClose::Run();
+    CheckCppBundleType();
     UresHasNext::Run();
     CheckLocaleGetters();
 }
