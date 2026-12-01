@@ -1,11 +1,13 @@
 #include "prx/libSceIcu/libSceIcu.hpp"
 #include <array>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <string>
 #include <type_traits>
 
@@ -61,8 +63,11 @@ struct ResourceBundle {
 static_assert(sizeof(ResourceData) == 64);
 static_assert(sizeof(ResourceEntry) == 120);
 static_assert(sizeof(ResourceBundle) == 200);
+static_assert(offsetof(ResourceBundle, index) == 188);
 static_assert(std::is_same_v<decltype(&ures_countArrayItems_nid_postfix),
     std::int32_t (APS5_VABI*)(const UResourceBundle*, const char*, std::int32_t*)>);
+static_assert(std::is_same_v<decltype(&ures_resetIterator_nid_postfix),
+    void (APS5_VABI*)(UResourceBundle*)>);
 
 [[noreturn]] void Fail(const char* message) {
     std::fprintf(stderr, "%s\n", message);
@@ -335,6 +340,39 @@ void Fallback() {
     Require(status == 2, "disabled fallback status");
 }
 
+void ResetIterator() {
+    ures_resetIterator_nid_postfix(nullptr);
+
+    ResourceBundle bundle{};
+    bundle.index = 2;
+    bundle.size = 3;
+    bundle.resourceBuffer.fill('q');
+    const auto resourceBuffer = bundle.resourceBuffer;
+    const int originalErrno = errno;
+    errno = ERANGE;
+    ures_resetIterator_nid_postfix(reinterpret_cast<UResourceBundle*>(&bundle));
+    const int resetErrno = errno;
+    errno = originalErrno;
+    Require(bundle.index == -1, "iteration resets before the first entry");
+    Require(bundle.size == 3 && bundle.resourceBuffer == resourceBuffer, "reset changes only the index");
+    Require(resetErrno == ERANGE, "reset preserves errno");
+
+    std::array<std::int32_t, 3> fields{17, 2, 51};
+    const auto indexAddress = reinterpret_cast<std::uintptr_t>(&fields[1]);
+    auto* partial = reinterpret_cast<UResourceBundle*>(indexAddress - offsetof(ResourceBundle, index));
+    ures_resetIterator_nid_postfix(partial);
+    ures_resetIterator_nid_postfix(partial);
+    Require(fields == std::array<std::int32_t, 3>{17, -1, 51}, "reset writes one field and is idempotent");
+
+    RequireThrows([] {
+        ures_resetIterator_nid_postfix(reinterpret_cast<UResourceBundle*>(std::uintptr_t{1}));
+    }, "reset did not throw for an unwritable index");
+    RequireThrows([] {
+        ures_resetIterator_nid_postfix(reinterpret_cast<UResourceBundle*>(
+            std::numeric_limits<std::uintptr_t>::max() - offsetof(ResourceBundle, index) + 1));
+    }, "reset did not throw for an overflowing index address");
+}
+
 void Throws() {
     std::array<std::int32_t, 96> root{};
     ResourceBundle bundle = Table32Bundle(root);
@@ -354,6 +392,7 @@ void Throws() {
 
 int main() {
     BasicContracts();
+    ResetIterator();
     Table32AndCounts();
     AllResourceTypes();
     TableAndTable16();

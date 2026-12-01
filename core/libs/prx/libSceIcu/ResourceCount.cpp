@@ -97,6 +97,7 @@ static_assert(offsetof(GuestResourceBundle, resourceData) == 40);
 static_assert(offsetof(GuestResourceBundle, resourceBuffer) == 104);
 static_assert(offsetof(GuestResourceBundle, resource) == 172);
 static_assert(offsetof(GuestResourceBundle, magic1) == 180);
+static_assert(offsetof(GuestResourceBundle, index) == 188);
 static_assert(sizeof(GuestResourceBundle) == 200);
 
 bool CopyIn(void* destination, const void* source, std::size_t bytes) {
@@ -359,4 +360,11 @@ extern "C" std::int32_t APS5_VABI ures_countArrayItems_nid_postfix(
     const auto result = Count(selected.data, selected.resource, __func__);
     if (selected.status != originalStatus) SetStatus(status, selected.status, __func__);
     return result;
+}
+
+extern "C" void APS5_VABI ures_resetIterator_nid_postfix(UResourceBundle* resourceBundle) {
+    if (!resourceBundle) return;
+    const auto* index = AddBytes(resourceBundle, offsetof(GuestResourceBundle, index), __func__);
+    constexpr std::int32_t resetIndex = -1;
+    if (!CopyOut(const_cast<void*>(index), &resetIndex, sizeof(resetIndex))) NotImplemented_nid_no_patch(__func__);
 }
