@@ -1,9 +1,12 @@
+#include "prx/libc/include/Api.hpp"
 #include <csignal>
+#include "prx/libc/include/HostThread.hpp"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cerrno>
+#include <algorithm>
 #include <condition_variable>
 #include <exception>
 #include <future>
@@ -15,12 +18,13 @@
 #endif
 #include <atomic>
 #include <stdexcept>
+#include <system_error>
+#include "prx/libc/include/ChildProcesses.hpp"
 #include "prx/libc/include/Shutdown.hpp"
+#include "prx/libc/include/RunReport.hpp"
 
 #include "prx/libc/include/General.hpp"
 #include "SceTypes.hpp"
-
-extern "C" int APS5_VABI __cxa_atexit_nid_postfix(void (APS5_VABI *func)(void*), void* arg, void* dsoHandle);
 
 namespace {
 
@@ -34,7 +38,7 @@ std::exception_ptr shutdownFailure;
 std::stop_source shutdownSource;
 std::atomic<bool> exitRequested{false};
 std::atomic<bool> exitStarted{false};
-using GuestExitCallback = void (APS5_VABI*)();
+
 thread_local bool runningExit = false;
 
 void APS5_VABI RunGuestExitCallback(void* callback) {
@@ -54,7 +58,7 @@ extern "C" void LibcRequestShutdown_nid_postfix() {
 extern "C" void LibcRequestExit_nid_postfix(int code) {
     if (exitRequested.exchange(true)) return;
     LibcRequestShutdown_nid_postfix();
-    std::thread([code] { LibcExitWithoutHandlers_nid_no_patch(code); }).detach();
+    Libc::StartHostThread([code] { LibcExitWithoutHandlers_nid_no_patch(code); }).detach();
 }
 
 extern "C" [[noreturn]] void LibcAwaitExit_nid_postfix() {
@@ -129,6 +133,7 @@ extern "C" void LibcSetEndFlush_nid_no_patch(void (*flush)()) {
 
 extern "C" void LibcRunEndFlush_nid_no_patch() {
     if (const auto flush = endFlush.load(std::memory_order_acquire)) flush();
+    LogFileFlush_nid_no_patch();
 }
 
 extern "C" void LibcSetExitDrain_nid_no_patch(void (*drain)()) {
@@ -182,6 +187,7 @@ extern "C" {
             std::fputs("[libc] host exit drain failed\n", stderr);
         }
     }
+    LibcRunReportFinishExit_nid_no_patch(code);
     LibcRunEndFlush_nid_no_patch();
 #ifdef _WIN32
     TerminateProcess(GetCurrentProcess(), static_cast<UINT>(code));
@@ -193,10 +199,15 @@ void LibcStartExit_nid_postfix() {
     StartExit();
 }
 
+bool LibcExitStarted_nid_no_patch() {
+    return exitStarted.load();
+}
+
 [[noreturn]] void LibcExit_nid_no_patch(int code) {
     StartExit();
     CxaFinalize_nid_no_patch(nullptr);
     LibcRunShutdown_nid_postfix();
+    LibcRunReportFinishExit_nid_no_patch(code);
     std::exit(code);
 }
 
@@ -229,6 +240,7 @@ void APS5_VABI exit_nid_postfix(int code) {
     LibcRunEndFlush_nid_no_patch();
     std::fprintf(stderr, "[libc] abort() called from %p\n", __builtin_return_address(0));
     std::fflush(nullptr);
+    LogFileFlush_nid_no_patch();
     std::abort();
 }
 
@@ -271,6 +283,7 @@ int APS5_VABI at_quick_exit_nid_postfix(GuestExitCallback func) {
     }
     for (auto it = callbacks.rbegin(); it != callbacks.rend(); ++it) (*it)();
     _Exit_nid_postfix(status);
+
 }
 
 int APS5_VABI daemon_nid_postfix(int noChdir, int noClose) {
@@ -279,5 +292,110 @@ int APS5_VABI daemon_nid_postfix(int noChdir, int noClose) {
     NotImplemented_nid_no_patch("daemon: forking into the background");
     return -1;
 }
+
+#ifdef _WIN32
+namespace {
+struct ChildProcess {
+    std::int32_t processId;
+    std::int64_t processHandle;
+};
+
+std::mutex childProcessMutex;
+std::vector<ChildProcess> childProcesses;
+ChildProcessTimes reapedChildProcessTimes{};
+
+int ChildProcessWaitStatus(DWORD code) {
+    switch (code) {
+    case 0xC0000005u:
+    case 0xC00000FDu: return 11;
+    case 0xC000001Du:
+    case 0xC0000096u: return 4;
+    case 0x80000003u: return 5;
+    case 0xC0000094u:
+    case 0xC0000095u: return 8;
+    case 0xC0000409u:
+    case 0xC0000374u: return 6;
+    default: return static_cast<int>(code & 0xffu) << 8;
+    }
+}
+}
+
+extern "C" void RegisterChildProcess_nid_no_patch(std::int32_t processId, std::int64_t processHandle) {
+    std::lock_guard lock(childProcessMutex);
+    childProcesses.push_back({processId, processHandle});
+}
+
+extern "C" ChildProcessTimes GetReapedChildProcessTimes_nid_no_patch() {
+    std::lock_guard lock(childProcessMutex);
+    return reapedChildProcessTimes;
+}
+
+extern "C" std::int64_t WaitChildProcess_nid_no_patch(std::int32_t processId, unsigned options, int* status, ChildProcessTimes* times) {
+    const bool noWait = (options & 1u) != 0;
+    const auto matches = [&](const ChildProcess& child) { return processId <= 0 || child.processId == processId; };
+    {
+        std::lock_guard lock(childProcessMutex);
+        if (std::none_of(childProcesses.begin(), childProcesses.end(), matches)) return -2;
+    }
+    int encoded = 0;
+    while (true) {
+        std::int32_t reaped = 0;
+        {
+            std::lock_guard lock(childProcessMutex);
+            for (std::size_t index = 0; index < childProcesses.size(); ++index) {
+                auto& child = childProcesses[index];
+                if (!matches(child)) continue;
+                const HANDLE handle = reinterpret_cast<HANDLE>(child.processHandle);
+                if (WaitForSingleObject(handle, 0) != WAIT_OBJECT_0) continue;
+                DWORD code = 0;
+                if (!GetExitCodeProcess(handle, &code)) {
+                    *__error_nid_postfix() = 14;
+                    return -1;
+                }
+                FILETIME creation{};
+                FILETIME exitTime{};
+                FILETIME kernel{};
+                FILETIME user{};
+                if (GetProcessTimes(handle, &creation, &exitTime, &kernel, &user)) {
+                    const ChildProcessTimes childTimes{
+                        (static_cast<std::uint64_t>(user.dwHighDateTime) << 32) | user.dwLowDateTime,
+                        (static_cast<std::uint64_t>(kernel.dwHighDateTime) << 32) | kernel.dwLowDateTime,
+                    };
+                    reapedChildProcessTimes.user += childTimes.user;
+                    reapedChildProcessTimes.kernel += childTimes.kernel;
+                    if (times != nullptr) *times = childTimes;
+                } else if (times != nullptr) {
+                    throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "wait4: GetProcessTimes failed");
+                }
+                encoded = ChildProcessWaitStatus(code);
+                CloseHandle(handle);
+                reaped = child.processId;
+                childProcesses.erase(childProcesses.begin() + static_cast<std::ptrdiff_t>(index));
+                break;
+            }
+        }
+        if (reaped != 0) {
+            if (status != nullptr) *status = encoded;
+            return reaped;
+        }
+        std::vector<HANDLE> handles;
+        {
+            const std::lock_guard lock(childProcessMutex);
+            for (const auto& child : childProcesses) {
+                if (!matches(child)) continue;
+                handles.push_back(reinterpret_cast<HANDLE>(child.processHandle));
+            }
+        }
+        if (handles.empty()) return -2;
+        if (noWait) return 0;
+        constexpr std::size_t groupSize = MAXIMUM_WAIT_OBJECTS;
+        bool timedOut = true;
+        for (std::size_t start = 0; start < handles.size() && timedOut; start += groupSize) {
+            const std::size_t count = std::min(handles.size() - start, groupSize);
+            timedOut = WaitForMultipleObjects(static_cast<DWORD>(count), handles.data() + start, FALSE, 250) == WAIT_TIMEOUT;
+        }
+    }
+}
+#endif
 
 }
