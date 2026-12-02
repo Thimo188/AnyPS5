@@ -567,22 +567,127 @@ class ImportCensusTests(unittest.TestCase):
         path = self.write("audit.json", document)
         manifest = self.manifest(self.title(audit_path=path, identity_source="https://example.invalid/title"))
         consumed = []
-        original = Path.read_bytes
+        original = Path.open
 
-        def recording_read(candidate):
+        def recording_open(candidate, *arguments, **keywords):
             consumed.append(candidate.resolve())
-            return original(candidate)
+            return original(candidate, *arguments, **keywords)
 
         output = io.StringIO()
         with patch.object(subprocess, "run", side_effect=AssertionError("subprocess execution")), \
                 patch.object(urllib.request, "urlopen", side_effect=AssertionError("network fetch")), \
                 patch.object(socket, "create_connection", side_effect=AssertionError("network connection")), \
                 patch.object(os, "system", side_effect=AssertionError("shell execution")), \
-                patch.object(Path, "read_bytes", recording_read), contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+                patch.object(Path, "open", recording_open), contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
             result = import_census.main(["build", str(manifest), "--format", "json"])
         self.assertEqual(result, 0)
         self.assertEqual(json.loads(output.getvalue())["status"], "complete")
         self.assertNotIn(trap.resolve(), consumed)
+        self.assertIn(manifest.resolve(), consumed)
+        self.assertIn(path.resolve(), consumed)
+
+    def test_missing_stop_fields_do_not_discard_other_titles_in_partial_mode(self):
+        valid = self.write("valid.json", audit([row()]))
+        for field in ("nid", "library", "name"):
+            with self.subTest(field=field):
+                document = audit([row()], stops=[{"registry": "registry.json", "nid": ALPHA, "library": LIBRARY, "name": ALPHA_NAME}])
+                del document["stops"][0][field]
+                invalid = self.write("invalid.json", document)
+                manifest = self.manifest(self.title(audit_path=valid), self.title("PPSA00002", invalid))
+                result = json.loads(self.cli("build", manifest, "--format", "json", "--allow-incomplete", expected=2).stdout)
+                self.assertEqual(result["coverage"]["accepted_titles"], 1)
+                self.assertEqual(result["coverage"]["failed_evidence"], 1)
+                self.assertIn(f"audit/stops/{field}: missing", result["errors"][0]["message"])
+        self.assertEqual(self.build(self.manifest(self.title(audit_path=valid)))["status"], "complete")
+
+    def test_ambiguous_provider_candidate_prevents_native_symbol_attribution(self):
+        first = row()
+        competing = row(BETA, ALPHA_NAME, providers=[LIBRARY, "libOther.prx"])
+        path = self.write("audit.json", audit([first, competing]))
+        native = self.write("runtime.json", runtime(fatal=True))
+        manifest = self.manifest(self.title(audit_path=path, runtime_paths=[native]))
+        result = self.build(manifest)
+        events = [entry for entry in result["observations"] if entry["kind"] != "import_presence"]
+        self.assertEqual(len(events), 2)
+        self.assertTrue(all(entry["symbol"] is None for entry in events))
+        self.assertEqual(self.symbol(result)["observed_call_title_count"], 0)
+        self.assertEqual(self.symbol(result)["native_stop_title_count"], 0)
+        path = self.write("audit.json", audit([competing]))
+        events = [entry for entry in self.build(manifest)["observations"] if entry["kind"] != "import_presence"]
+        self.assertTrue(all(entry["symbol"] is None for entry in events))
+
+    def test_log_claim_lines_preserve_non_newline_controls(self):
+        log = self.directory / "stderr.log"
+        for newline in ("\n", "\r\n", "\r"):
+            with self.subTest(newline=newline):
+                log.write_bytes(("intro\fform\vvertical" + newline + "failure" + newline).encode("utf-8"))
+                claim = {"log": {"path": log.name}, "line_start": 2, "line_end": 2, "excerpt": "failure"}
+                manifest = self.manifest(self.title(stop_claims=[claim]))
+                self.assertEqual(self.build(manifest)["coverage"]["log_claim_titles"], 1)
+                claim["excerpt"] = "form"
+                self.cli("build", self.manifest(self.title(stop_claims=[claim])), expected=2)
+
+    def test_missing_references_in_different_directories_count_separately(self):
+        valid = self.write("valid.json", audit([row()]))
+        manifests = [self.manifest(self.title(audit_path=valid))]
+        for directory in ("one", "two"):
+            manifests.append(self.manifest(self.title("PPSA00002", Path("audit.json")), name=f"{directory}/corpus.json"))
+        result = json.loads(self.cli("build", *manifests, "--format", "json", "--allow-incomplete", expected=2).stdout)
+        self.assertEqual(result["coverage"]["accepted_evidence"], 1)
+        self.assertEqual(result["coverage"]["failed_evidence"], 2)
+        self.assertEqual(result["coverage"]["selected_evidence"], 3)
+
+    def test_saved_runtime_coverage_must_agree_with_selected_runs(self):
+        import import_census
+        path = self.write("audit.json", audit([row()]))
+        key = "ps5:PPSA00001"
+        for mode in ("audit-only", "complete", "uncovered", "incomplete"):
+            native = runtime(functions=[])
+            if mode == "uncovered":
+                native["coverage"]["missing"] = False
+            elif mode == "incomplete":
+                native["run"]["incomplete"] = True
+            report = self.write("runtime.json", native)
+            original = self.build(self.manifest(self.title(audit_path=path, runtime_paths=[] if mode == "audit-only" else [report])))
+            import_census.validate_census(original)
+            for field in ("selected_runtime_titles", "covered_runtime_titles", "complete_runtime_titles"):
+                with self.subTest(mode=mode, field=field):
+                    changed = copy.deepcopy(original)
+                    changed["runtime_coverage"][field] = [] if key in changed["runtime_coverage"][field] else [key]
+                    for target, grouping in (("symbols", "symbol"), ("libraries", "library"), ("providers", "provider")):
+                        changed[target] = import_census.summaries(changed["observations"], changed["runtime_coverage"], set(), grouping)
+                    with self.assertRaises(import_census.CensusError):
+                        import_census.validate_census(changed)
+        other = self.write("other.json", runtime("PPSA00002", functions=[]))
+        result = self.build(self.manifest(self.title(audit_path=path), self.title("PPSA00002", runtime_paths=[other])))
+        filtered = import_census.show_census(result, title="PPSA00001")
+        self.assertEqual(filtered["runtime_coverage"]["complete_runtime_titles"], ["ps5:PPSA00002"])
+        import_census.validate_census(filtered)
+
+    def test_table_distinguishes_complete_and_lower_bound_zero_counts(self):
+        path = self.write("audit.json", audit([row()]))
+        native = runtime(functions=[])
+        for incomplete, qualifier in ((False, "complete"), (True, "lower-bound")):
+            with self.subTest(incomplete=incomplete):
+                native["run"]["incomplete"] = incomplete
+                report = self.write("runtime.json", native)
+                manifest = self.manifest(self.title(audit_path=path, runtime_paths=[report]))
+                output = self.cli("build", manifest).stdout
+                self.assertIn("Runtime coverage", output)
+                line = next(line for line in output.splitlines() if line.startswith(ALPHA + " |"))
+                self.assertIn(qualifier, line)
+
+    def test_show_escapes_saved_action_kinds(self):
+        import import_census
+        path = self.write("audit.json", audit([row()]))
+        result = self.build(self.manifest(self.title(audit_path=path)))
+        result["observations"][0]["next_actions"] = [{"kind": "unsafe\x1b[31m|action"}]
+        for target, grouping in (("symbols", "symbol"), ("libraries", "library"), ("providers", "provider")):
+            result[target] = import_census.summaries(result["observations"], result["runtime_coverage"], set(), grouping)
+        saved = self.write("saved.json", result)
+        output = self.cli("show", saved, "--symbol", ALPHA).stdout
+        self.assertNotIn("\x1b", output)
+        self.assertIn("unsafe\\u001b[31m\\u007caction", output)
 
     def test_show_default_read_cap_can_read_the_build_default_output_range(self):
         import import_census

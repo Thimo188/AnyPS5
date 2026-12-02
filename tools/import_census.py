@@ -231,7 +231,8 @@ def validate_audit(document):
         require(isinstance(entry, dict), "audit/stops: expected objects")
         string(entry.get("registry"), "audit/stops/registry")
         for field in ("nid", "library", "name"):
-            string(entry.get(field), f"audit/stops/{field}", nullable=True, empty=field == "library")
+            require(field in entry, f"audit/stops/{field}: missing")
+            string(entry[field], f"audit/stops/{field}", nullable=True, empty=field == "library")
 
 
 class Inputs:
@@ -338,9 +339,9 @@ def runtime_subject(function, imports):
         return None, []
     library = function["library"] + ".prx"
     candidates = [row for row in imports if row["symbol"] is not None and row["name"] == function["name"] and row["name_verified"] is not False
-                  and row["providers"] == [library] and row["class"] != "module"]
+                  and library in row["providers"] and row["class"] != "module"]
     symbols = sorted({row["symbol"] for row in candidates})
-    return (symbols[0], [library]) if len(symbols) == 1 else (None, [])
+    return (symbols[0], [library]) if len(symbols) == 1 and any(row["providers"] == [library] for row in candidates) else (None, [])
 
 
 def attach_runtime(title, document, artifact, observations):
@@ -389,7 +390,9 @@ def validate_claim(claim, data):
     require(claim["line_end"] >= claim["line_start"], "stop_claim: reversed line range")
     string(claim.get("excerpt"), "stop_claim/excerpt")
     try:
-        lines = data.decode("utf-8-sig").splitlines()
+        lines = re.split(r"\r\n|\r|\n", data.decode("utf-8-sig"))
+        if lines[-1] == "":
+            lines.pop()
     except UnicodeError as error:
         raise CensusError("stop_claim: log is not UTF-8 text") from error
     require(claim["line_end"] <= len(lines), "stop_claim: line range outside log")
@@ -570,7 +573,7 @@ def build_census(manifests, max_input_bytes=67108864, allow_incomplete=False):
             selected += [("runtime", reference) for reference in entry.get("runtime_reports", [])]
             selected += [("claim", claim) for claim in entry.get("stop_claims", [])]
             for kind, reference in selected:
-                unit = title_key + ":" + kind + ":" + canonical(reference)
+                unit = title_key + ":" + kind + ":" + canonical([str(base), reference])
                 source = reference.get("log", {}).get("path", title_key) if kind == "claim" and isinstance(reference, dict) and isinstance(reference.get("log"), dict) else reference.get("path", title_key) if isinstance(reference, dict) else title_key
                 try:
                     file_reference = reference.get("log") if kind == "claim" and isinstance(reference, dict) else reference
@@ -701,6 +704,9 @@ def validate_census(document):
         title_keys.add(item["key"])
         require(item.get("target_platform") in ("windows", "linux", "macos", "unknown") and item.get("runtime_coverage") in ("unavailable", "complete", "lower-bound"), "census: invalid title platform/coverage")
         require(isinstance(item.get("runs"), list) and isinstance(item.get("declarations"), list), "census: invalid title evidence")
+        for run in item["runs"]:
+            require(isinstance(run, dict) and type(run.get("missing_coverage")) is bool
+                    and run.get("observation_scope") in ("unavailable", "lower-bound", "this-run-only"), "census: invalid run coverage")
         for declaration in item["declarations"]:
             proof(declaration)
         require(item.get("build_match") is None, "census: unsupported build assertion")
@@ -732,6 +738,9 @@ def validate_census(document):
     require(isinstance(document.get("runtime_coverage"), dict), "census: missing runtime coverage")
     for field in ("selected_runtime_titles", "covered_runtime_titles", "complete_runtime_titles", "unknown_titles"):
         strings(document["runtime_coverage"].get(field), "census/runtime_coverage/" + field)
+    expected_runtime = runtime_coverage([{"key": item["key"], "runs": item["runs"], "runtime_coverage": "unavailable"} for item in document["titles"]])
+    for field, expected in expected_runtime.items():
+        require(set(document["runtime_coverage"][field]) & title_keys == set(expected), f"census/runtime_coverage/{field}: selected runs disagree")
     strings(document["runtime_coverage"].get("manual_claim_titles"), "census/runtime_coverage/manual_claim_titles")
     for issue in document["issues"]:
         require(isinstance(issue, dict) and isinstance(issue.get("kind"), str) and issue.get("title_key") in title_keys, "census: invalid issue")
@@ -784,10 +793,10 @@ def render(document):
     lines = [f"{document['status']}: {coverage['accepted_titles']}/{coverage['selected_titles']} declared title IDs, {coverage['accepted_evidence']}/{coverage['selected_evidence']} evidence inputs accepted",
              "Classes are as reported; provider builds are unbound and current status is unverified.",
              "Symbol counts include only assigned evidence; unassigned native events and manual claims appear below.",
-             "Symbol | Reported names | Imported titles | Reported gap titles | Titles with observed calls | Titles with native stops | Titles with manual stops"]
+             "Symbol | Reported names | Imported titles | Reported gap titles | Titles with observed calls | Titles with native stops | Titles with manual stops | Runtime coverage"]
     for row in document["symbols"]:
         if row["gap_title_count"] or row["observed_call_titles"] or row["native_stop_titles"] or row["manual_stop_titles"]:
-            lines.append(" | ".join(safe_text(value) for value in (row["symbol"], ", ".join(row["names"]), row["imported_title_count"], row["gap_title_count"], row["observed_call_title_count"], row["native_stop_title_count"], row["manual_stop_title_count"])))
+            lines.append(" | ".join(safe_text(value) for value in (row["symbol"], ", ".join(row["names"]), row["imported_title_count"], row["gap_title_count"], row["observed_call_title_count"], row["native_stop_title_count"], row["manual_stop_title_count"], row["runtime_coverage"])))
     lines.append("Requested library | Symbol | Reported names | Absent titles | Stub titles | Partial titles | Reported provider candidates")
     for row in document["libraries"]:
         if row["gap_title_count"]:
@@ -800,7 +809,7 @@ def render(document):
     if "selection" in document:
         for row in document["observations"]:
             lines.append(f"{safe_text(row['kind'])} {safe_text(row['title_key'])}: symbol={safe_text(row['symbol'])}; reported name={safe_text(row['name'])}; library={safe_text(row['library'])}; providers={safe_text(', '.join(row['providers']))}; evidence={safe_text(canonical(row['evidence']))}")
-            lines.append("  Next: " + ", ".join(item["kind"] for item in row["next_actions"]))
+            lines.append("  Next: " + ", ".join(safe_text(item["kind"]) for item in row["next_actions"]))
     lines.append(f"{len(document['issues'])} loader/package issues; {len(document['errors'])} input errors.")
     for issue in document["issues"]:
         details = issue.get("library") or issue.get("provider") or issue.get("symbol") or issue.get("module") or " -> ".join(issue.get("chain", []))
