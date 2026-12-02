@@ -1,4 +1,7 @@
 #include <nid/NidCompute.hpp>
+#include "prx/libc/include/general/VabiMacros.hpp"
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -405,6 +408,29 @@ int main(int argc, char** argv) {
         }
 #endif
     }
+    const auto expSymbol = patched ? Nid::ComputeNid("_FExp", "") : std::string("_FExp_nid_disambig1_nid_postfix");
+    using FExp = short (APS5_VABI *)(float*, float, std::int64_t);
+    const auto fexp = reinterpret_cast<FExp>(FindSymbol(module, expSymbol.c_str()));
+    Require(fexp != nullptr);
+    float value = 0.0f;
+    fexp(&value, 1.0f, 2);
+    Require(value == 4.0f);
+    value = 0.0f;
+    fexp(&value, 1.0f, 65536);
+    Require(std::isinf(value) && value > 0.0f);
+    value = 0.0f;
+    fexp(&value, 1.0f, -65536);
+    Require(value == 0.0f);
+
+    const auto scanSymbol = patched ? Nid::ComputeNid("sscanf_s", "") : std::string("sscanf_s_nid_disambig1_nid_postfix");
+    using Scan = int (APS5_VABI *)(const char*, const char*, ...);
+    const auto scan = reinterpret_cast<Scan>(FindSymbol(module, scanSymbol.c_str()));
+    Require(scan != nullptr);
+    int number = 0;
+    char word[6] {};
+    Require(scan("42 hello", "%d %5s", &number, word, static_cast<unsigned int>(sizeof(word))) == 2);
+    Require(number == 42 && std::strcmp(word, "hello") == 0);
+
     const auto absent = patched ? Nid::ComputeNid("sceLibcInternalExportParityProbe", "") : std::string("sceLibcInternalExportParityProbe");
     if (FindSymbol(module, absent.c_str()) != nullptr) {
         std::fprintf(stderr, "libSceLibcInternal.prx resolved %s although nothing exports it\n", absent.c_str());

@@ -27,7 +27,7 @@ double APS5_VABI _Cosh_nid_disambig1_nid_postfix(double x, double y);
 void APS5_VABI _Exit_nid_disambig1_nid_postfix(int code);
 float APS5_VABI _FCosh_nid_disambig1_nid_postfix(float x, float y);
 short APS5_VABI _FDtest_nid_disambig1_nid_postfix(const float* value);
-short APS5_VABI _FExp_nid_disambig1_nid_postfix(float* value, float y, short offset);
+short APS5_VABI _FExp_nid_disambig1_nid_postfix(float* value, float y, std::int64_t offset);
 float APS5_VABI _FSinh_nid_disambig1_nid_postfix(float x, float y);
 const short* APS5_VABI _Getpctype_nid_disambig1_nid_postfix(void);
 mbstate_t* APS5_VABI _Getpmbstate_nid_disambig1_nid_postfix(void);

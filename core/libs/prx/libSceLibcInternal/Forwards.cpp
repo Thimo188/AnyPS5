@@ -81,7 +81,7 @@ short APS5_VABI _FDtest_nid_disambig1_nid_postfix(const float* value) {
     return _FDtest_nid_postfix(value);
 }
 
-short APS5_VABI _FExp_nid_disambig1_nid_postfix(float* value, float y, short offset) {
+short APS5_VABI _FExp_nid_disambig1_nid_postfix(float* value, float y, std::int64_t offset) {
     return _FExp_nid_postfix(value, y, offset);
 }
 
