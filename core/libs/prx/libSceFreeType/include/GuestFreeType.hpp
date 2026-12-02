@@ -8,8 +8,15 @@
 
 namespace FreeType {
 
+inline constexpr std::int32_t NormalizeAngle_nid_no_patch(std::int64_t angle) {
+    return static_cast<std::int32_t>(angle % (360ll << 16));
+}
+
 struct GuestLibrary;
 struct GuestMemoryRec;
+struct GuestFaceRec;
+
+using GuestFaceRequester = int (APS5_VABI *)(void*, GuestLibrary*, void*, GuestFaceRec**);
 
 struct GuestStreamRec;
 
@@ -71,6 +78,28 @@ struct GuestCharMapRec {
     std::uint16_t platform_id;
     std::uint16_t encoding_id;
 };
+
+struct GuestCMap;
+struct GuestCMapClass {
+    std::uint64_t size;
+    int (APS5_VABI *init)(GuestCMap*, void*);
+    void (APS5_VABI *done)(GuestCMap*);
+    std::uint32_t (APS5_VABI *index)(GuestCMap*, std::uint32_t);
+    std::uint32_t (APS5_VABI *next)(GuestCMap*, std::uint32_t*);
+    std::uint32_t (APS5_VABI *variantIndex)(GuestCMap*, GuestCMap*, std::uint32_t, std::uint32_t);
+    int (APS5_VABI *variantDefault)(GuestCMap*, std::uint32_t, std::uint32_t);
+    std::uint32_t* (APS5_VABI *variants)(GuestCMap*, GuestMemoryRec*);
+    std::uint32_t* (APS5_VABI *charVariants)(GuestCMap*, GuestMemoryRec*, std::uint32_t);
+    std::uint32_t* (APS5_VABI *variantChars)(GuestCMap*, GuestMemoryRec*, std::uint32_t);
+};
+
+struct GuestCMap {
+    GuestCharMapRec charmap;
+    const GuestCMapClass* clazz;
+};
+
+static_assert(sizeof(GuestCMap) == 24 && offsetof(GuestCMap, clazz) == 16);
+static_assert(sizeof(GuestCMapClass) == 80 && offsetof(GuestCMapClass, next) == 32);
 
 struct GuestSfntName {
     std::uint16_t platform_id;
@@ -221,6 +250,11 @@ struct GuestRasterParams {
     GuestBBox clipBox;
 };
 
+struct GuestParameter {
+    std::uint64_t tag;
+    void* data;
+};
+
 struct GuestFaceRec {
     std::int64_t num_faces;
     std::int64_t face_index;
@@ -264,6 +298,7 @@ struct GuestPropIncreaseXHeight {
 static_assert(sizeof(GuestMatrix) == 32 && offsetof(GuestMatrix, xy) == 8 && offsetof(GuestMatrix, yx) == 16 && offsetof(GuestMatrix, yy) == 24);
 static_assert(sizeof(GuestOpenArgs) == 64 && offsetof(GuestOpenArgs, memory_base) == 8 && offsetof(GuestOpenArgs, memory_size) == 16 && offsetof(GuestOpenArgs, pathname) == 24 && offsetof(GuestOpenArgs, stream) == 32 && offsetof(GuestOpenArgs, driver) == 40 && offsetof(GuestOpenArgs, num_params) == 48 && offsetof(GuestOpenArgs, params) == 56);
 static_assert(sizeof(GuestRasterParams) == 96 && offsetof(GuestRasterParams, flags) == 16 && offsetof(GuestRasterParams, graySpans) == 24 && offsetof(GuestRasterParams, user) == 56 && offsetof(GuestRasterParams, clipBox) == 64);
+static_assert(sizeof(GuestParameter) == 16 && offsetof(GuestParameter, data) == 8);
 static_assert(sizeof(GuestGeneric) == 16 && offsetof(GuestGeneric, finalizer) == 8);
 static_assert(sizeof(GuestBitmapSize) == 32 && offsetof(GuestBitmapSize, size) == 8);
 static_assert(sizeof(GuestCharMapRec) == 16 && offsetof(GuestCharMapRec, platform_id) == 12);
