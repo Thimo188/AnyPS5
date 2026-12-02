@@ -6,15 +6,17 @@
 #include <limits>
 #include <map>
 #include <string>
+#include <utility>
 
 namespace Elfpatcher::Windows {
 
 PeRelocations WindowsRelocationBuilder::Apply(WindowsLoadImage& image, const Domain::SysVDynamicSection& dynamicSection,
-                                              const std::vector<Domain::ProgramHeader>& headers) const {
+                                              const std::vector<Domain::ProgramHeader>& headers, const bool tlsModuleRelocations) const {
     if (dynamicSection.DynSymData.empty() || dynamicSection.DynSymData.size() % 24 != 0)
         throw Domain::RelinkerException("Invalid ELF dynamic symbol table size");
     PeRelocations result;
     std::map<std::uint64_t, std::uint64_t> ranges;
+    std::map<std::uint64_t, std::pair<std::uint64_t, std::uint64_t>> entries;
     const auto applyTable = [&](const std::vector<std::uint8_t>& table, const bool plt) {
         if (table.size() % 24 != 0)
             throw Domain::RelinkerException("Invalid ELF RELA table size");
@@ -25,14 +27,17 @@ PeRelocations WindowsRelocationBuilder::Apply(WindowsLoadImage& image, const Dom
             const auto type = static_cast<std::uint32_t>(info);
             const auto symbol = info >> 32;
             if ((plt && type != 7) || (type != 1 && type != 6 && type != 7 && type != 8 && type != 16 && type != 17 && type != 18))
-                throw Domain::RelinkerException("Unsupported Windows relocation type " + std::to_string(type), target);
+                throw Domain::RelinkerException("Relocation type " + std::to_string(type) + " is not supported for this target", target);
             if (target > std::numeric_limits<std::uint64_t>::max() - 8)
                 throw Domain::RelinkerException("Relocation target address overflow", target);
             const auto rva = image.GetRva(target, 8);
+            const auto applied = entries.find(target);
+            if (applied != entries.end() && applied->second == std::pair{info, addend}) continue;
             const auto next = ranges.lower_bound(target);
             if ((next != ranges.end() && next->first < target + 8) || (next != ranges.begin() && std::prev(next)->second > target))
                 throw Domain::RelinkerException("Overlapping ELF relocation targets", target);
             ranges.emplace(target, target + 8);
+            entries.emplace(target, std::pair{info, addend});
             if (type == 8) {
                 if (symbol != 0)
                     throw Domain::RelinkerException("RELATIVE relocation has a symbol index", target);
@@ -43,7 +48,7 @@ PeRelocations WindowsRelocationBuilder::Apply(WindowsLoadImage& image, const Dom
             if (type == 16 || type == 17 || type == 18) {
                 if (symbol != 0)
                     throw Domain::RelinkerException("Imported TLS relocation " + std::to_string(type) + " is not supported for this target", target);
-                if (type == 16)
+                if (type == 16 && !tlsModuleRelocations)
                     throw Domain::RelinkerException("Executable DTPMOD64 relocation is not supported for this target", target);
                 const auto tls = std::find_if(headers.begin(), headers.end(), [](const auto& header) { return header.Type == 7; });
                 if (tls == headers.end() || tls->MemorySize == 0)
@@ -52,6 +57,11 @@ PeRelocations WindowsRelocationBuilder::Apply(WindowsLoadImage& image, const Dom
                 if (!std::has_single_bit(alignment) || tls->MemorySize > 0x7fff0000u)
                     throw Domain::RelinkerException("Invalid or unsupported ELF TLS layout", tls->Offset);
                 image.RequireWritable(target, 8);
+                if (type == 16) {
+                    image.WritePointer(target, 0);
+                    result.TlsModuleRelocations.push_back(rva);
+                    continue;
+                }
                 image.WritePointer(target, type == 17 ? addend : addend - Io::AlignUp64(tls->MemorySize, alignment));
                 continue;
             }
@@ -74,6 +84,7 @@ PeRelocations WindowsRelocationBuilder::Apply(WindowsLoadImage& image, const Dom
             result.Imports.push_back({name, rva, addend});
             result.Imports.back().Weak = (dynamicSection.DynSymData[symbolOffset + 4] >> 4) == STB_WEAK;
             result.Imports.back().Function = type == 7 || (type == 6 && dynamicSection.FunctionImports.contains(target));
+            result.Imports.back().Lazy = type == 7 || (dynamicSection.DynSymData[symbolOffset + 4] & 15) == STT_FUNC;
             if (const auto module = dynamicSection.ImportModules.find(target); module != dynamicSection.ImportModules.end())
                 result.Imports.back().Library = module->second;
         }
