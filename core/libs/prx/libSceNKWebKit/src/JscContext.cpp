@@ -311,6 +311,9 @@ OpaqueJSContextGroup::OpaqueJSContextGroup() {
 
 OpaqueJSContextGroup::~OpaqueJSContextGroup() {
     shuttingDown = true;
+    const auto destroyedMaps = weakMaps;
+    weakMaps.clear();
+    for (auto* map : destroyedMaps) delete map;
     for (auto& [ptr, data] : callbackDataByPtr) {
         if (data) RunClassFinalize(data);
     }
@@ -593,8 +596,7 @@ void OpaqueJSContextGroup::UpdateStackLimit() {
     constexpr std::size_t maxPerThreadStackUsage = 5 * 1024 * 1024;
     constexpr std::size_t softReservedZoneSize = 128 * 1024;
     JS_UpdateStackTop(rt);
-    const char marker = 0;
-    const auto start = reinterpret_cast<std::uintptr_t>(&marker);
+    const auto start = reinterpret_cast<std::uintptr_t>(__builtin_frame_address(0));
     std::uintptr_t bound = 0;
     try {
         bound = reinterpret_cast<std::uintptr_t>(_ZN3WTF11StackBounds32currentThreadStackBoundsInternalEv().m_bound);
@@ -628,6 +630,7 @@ OpaqueJSContext::OpaqueJSContext(OpaqueJSContextGroup* grp, OpaqueJSClass* globa
     qctx = JS_NewContext(group->rt);
     InstallDateConstructor(group, qctx);
     JS_SetContextOpaque(qctx, this);
+    InstallRegExpLegacyProperties(qctx);
     group->contexts.push_back(this);
     for (auto& [ptr, data] : group->callbackDataByPtr) {
         if (data && !data->ctx) data->ctx = this;
@@ -772,6 +775,16 @@ OpaqueJSWeakObjectMap::~OpaqueJSWeakObjectMap() {
             group->weakMaps.erase(it);
         }
     }
+}
+
+OpaqueJSWeakObjectMap* CreateWeakObjectMap(OpaqueJSContext* ctx, void* privateData, JSWeakMapDestroyedCallback callback) {
+    if (!ctx || !ctx->group) throw std::invalid_argument("JSWeakObjectMapCreate: null context");
+    auto* map = new OpaqueJSWeakObjectMap();
+    map->group = ctx->group;
+    map->privateData = privateData;
+    map->destroyedCallback = callback;
+    ctx->group->weakMaps.push_back(map);
+    return map;
 }
 
 }  // namespace NKWebKit
