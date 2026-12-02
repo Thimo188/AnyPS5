@@ -3,6 +3,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
+#ifndef _WIN32
+#include <sys/mman.h>
+#endif
 
 namespace {
 
@@ -55,9 +59,42 @@ void TestOutOfRangeKeysOnBothSidesOfTheThreshold() {
     Require(Search(twelve, 12, 13) == -13, "search: a key above a twelve-element array is inserted last");
 }
 
+void TestLargeSparseArrays() {
+#ifndef _WIN32
+    constexpr std::int32_t count = 600000000;
+    const auto bytes = static_cast<std::size_t>(count) * sizeof(std::int32_t);
+    void* memory = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    Require(memory != MAP_FAILED, "search: reserve a sparse zero-filled array");
+    Require(Search(static_cast<std::int32_t*>(memory), count, 1) == ~count, "search: large byte offsets retain their high bits");
+    Require(munmap(memory, bytes) == 0, "search: release the sparse array");
+    constexpr std::int32_t byteCount = 1500000000;
+    memory = mmap(nullptr, byteCount, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    Require(memory != MAP_FAILED, "search: reserve a large byte array");
+    std::uint8_t key = 1;
+    auto compare = [](const void*, const void* left, const void* right) -> std::int32_t {
+        return (*static_cast<const std::uint8_t*>(left) > *static_cast<const std::uint8_t*>(right)) ? 1 : 0;
+    };
+    Require(uprv_stableBinarySearch_nid_postfix(static_cast<char*>(memory), byteCount, &key, 1, compare, nullptr) == ~byteCount,
+            "search: large midpoint sums do not overflow");
+    Require(munmap(memory, byteCount) == 0, "search: release the large byte array");
+#endif
+}
+
+void TestMissingComparator() {
+    std::int32_t value = 0;
+    bool rejected = false;
+    try { uprv_stableBinarySearch_nid_postfix(reinterpret_cast<char*>(&value), 1, &value, sizeof(value), nullptr, nullptr); }
+    catch (const std::invalid_argument&) { rejected = true; }
+    Require(rejected, "search: reject a null comparator for a nonempty array");
+    Require(uprv_stableBinarySearch_nid_postfix(nullptr, 0, nullptr, 0, nullptr, nullptr) == -1,
+            "search: an empty array needs no comparator or storage");
+}
+
 }
 
 int main() {
+    TestLargeSparseArrays();
+    TestMissingComparator();
     TestFoundAndInsertionPoints();
     TestLastOccurrenceAmongDuplicates();
     TestLinearPathAndEmptyArrays();

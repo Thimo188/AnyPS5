@@ -9,6 +9,8 @@
 //
 
 #include "prx/libSceIcu/include/LegacyExports.hpp"
+#include <cstddef>
+#include <stdexcept>
 
 namespace {
 
@@ -19,12 +21,13 @@ constexpr std::int32_t MinQsort = 9;
 extern "C" {
 
 std::int32_t APS5_VABI uprv_stableBinarySearch_nid_postfix(char* array, std::int32_t limit, void* item, std::int32_t itemSize, std::int32_t (APS5_VABI* cmp)(const void*, const void*, const void*), const void* context) {
+    if (limit > 0 && !cmp) throw std::invalid_argument("ICU array search: null comparator");
     std::int32_t start = 0;
     bool found = false;
 
     while ((limit - start) >= MinQsort) {
-        const std::int32_t i = (start + limit) / 2;
-        const std::int32_t diff = cmp(context, item, array + i * itemSize);
+        const std::int32_t i = start + (limit - start) / 2;
+        const std::int32_t diff = cmp(context, item, array + static_cast<std::ptrdiff_t>(i) * itemSize);
         if (diff == 0) {
             found = true;
             start = i + 1;
@@ -36,7 +39,7 @@ std::int32_t APS5_VABI uprv_stableBinarySearch_nid_postfix(char* array, std::int
     }
 
     while (start < limit) {
-        const std::int32_t diff = cmp(context, item, array + start * itemSize);
+        const std::int32_t diff = cmp(context, item, array + static_cast<std::ptrdiff_t>(start) * itemSize);
         if (diff == 0) {
             found = true;
         } else if (diff < 0) {
