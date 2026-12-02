@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -47,6 +48,14 @@ struct DriverTestAccess {
         auto& driver = Driver::Get();
         std::lock_guard lock(driver.labelStoresMutex);
         return driver.labelTakes.Taken(queue, reinterpret_cast<std::uintptr_t>(address));
+    }
+    static bool FindWaitProducer(std::uint64_t address, std::size_t bytes, std::uint64_t& token) {
+        return Driver::Get().findWaitProducer(address, bytes, token);
+    }
+    static std::uint64_t AwaitedAddress(std::uint32_t queue) {
+        const auto& driver = Driver::Get();
+        const auto slot = queue == 0 ? 0 : queue - 0x20 + 1;
+        return driver.awaitedSlots[slot].address.load(std::memory_order_acquire);
     }
 };
 
@@ -133,6 +142,45 @@ void testThreadDimensionGroups() {
     check(ThreadDimensionGroups(0xffffffffu, 64) == 0x4000000u, "a thread count near 2^32 wrapped before the division");
 }
 
+void testSelfReferencingIndirectBuffer() {
+    std::vector<std::uint32_t> commands(4);
+    const auto self = reinterpret_cast<std::uintptr_t>(commands.data());
+    commands = {0xc0023f00u, static_cast<std::uint32_t>(self), static_cast<std::uint32_t>(static_cast<std::uint64_t>(self) >> 32u), 4u};
+    Packet packet{commands.data(), static_cast<std::uint32_t>(commands.size()), 0, {}};
+    const auto message = expectFailure([&] { sceAgcDriverSubmitDcb(&packet); });
+    check(message.find("nest too deeply") != std::string::npos, "an indirect buffer that jumps to itself was not rejected as nesting too deeply");
+}
+
+void testChainedIndirectBuffers() {
+    const auto link = [](const std::uint32_t* target, std::uint32_t words) {
+        const auto address = reinterpret_cast<std::uintptr_t>(target);
+        return std::vector<std::uint32_t>{0xc0023f00u, static_cast<std::uint32_t>(address), static_cast<std::uint32_t>(static_cast<std::uint64_t>(address) >> 32u), words | (1u << 20u)};
+    };
+    std::vector<std::uint32_t> loop(4);
+    const auto self = link(loop.data(), 4);
+    std::copy(self.begin(), self.end(), loop.begin());
+    Packet loopPacket{loop.data(), static_cast<std::uint32_t>(loop.size()), 0, {}};
+    const auto message = expectFailure([&] { sceAgcDriverSubmitDcb(&loopPacket); });
+    check(message.find("leads back to a buffer of its own chain") != std::string::npos, "a chained indirect buffer that links to itself was not rejected as a jump loop");
+
+    std::vector<std::uint32_t> first(4);
+    std::vector<std::uint32_t> second(4);
+    const auto toSecond = link(second.data(), 4);
+    const auto toFirst = link(first.data(), 4);
+    std::copy(toSecond.begin(), toSecond.end(), first.begin());
+    std::copy(toFirst.begin(), toFirst.end(), second.begin());
+    Packet pairPacket{first.data(), static_cast<std::uint32_t>(first.size()), 0, {}};
+    const auto pairMessage = expectFailure([&] { sceAgcDriverSubmitDcb(&pairPacket); });
+    check(pairMessage.find("leads back to a buffer of its own chain") != std::string::npos, "two chained indirect buffers that link to each other were not rejected as a jump loop");
+
+    std::vector<std::vector<std::uint32_t>> chain(2000);
+    chain.back() = {0xffff1000u};
+    for (std::size_t index = chain.size() - 1; index-- > 0;) chain[index] = link(chain[index + 1].data(), static_cast<std::uint32_t>(chain[index + 1].size()));
+    Packet chainPacket{chain.front().data(), static_cast<std::uint32_t>(chain.front().size()), 0, {}};
+    check(sceAgcDriverSubmitDcb(&chainPacket) == 0, "a chain of 2000 indirect buffers was rejected as nesting");
+    AgcDriverWaitIdle_nid_postfix();
+}
+
 void testReadOnlyResummarize() {
     std::vector<std::uint32_t> commands;
     for (const auto [offset, value] : {std::pair{0x000u, 0x10u}, {0x200u, 0x007007f3u}, {0x010u, 0xa0000183u}, {0x011u, 0x20000180u}, {0x8eu, 0xffffffffu}, {0x8fu, 0u}, {0x1c4u, 0u}, {0x203u, 0u}}) {
@@ -173,9 +221,13 @@ void testClearState() {
     packet.dw_num = 1;
     expectFailure([&] { sceAgcDriverSubmitDcb(&packet); });
     packet.dw_num = 2;
-    for (std::uint32_t state = 0; state <= 0xf; ++state) {
+    for (const std::uint32_t state : {0u, 1u, 2u, 3u, 2u}) {
         words[1] = state;
         check(sceAgcDriverSubmitDcb(&packet) == 0, "CLEAR_STATE submit failed");
+    }
+    for (const std::uint32_t state : {4u, 0xfu}) {
+        words[1] = state;
+        expectFailure([&] { sceAgcDriverSubmitDcb(&packet); });
     }
     AgcDriverWaitIdle_nid_postfix();
 }
@@ -685,6 +737,33 @@ void testLargeDataFill() {
     GuestHeap::GuestHeapFree_nid_postfix(produced);
 }
 
+std::array<std::uint32_t, 6> gpuClockCopy(void* destination) {
+    const auto to = reinterpret_cast<std::uintptr_t>(destination);
+    return {0xc0044000, 0x00010509, 0, 0, static_cast<std::uint32_t>(to), static_cast<std::uint32_t>(static_cast<std::uint64_t>(to) >> 32u)};
+}
+
+void testGpuClockCopyBehindGpuWork() {
+    alignas(64) static volatile std::uint32_t done = 0;
+    constexpr std::uint32_t bytes = 131072;
+    auto* source = static_cast<std::uint32_t*>(GuestHeap::GuestHeapAlignForGpu_nid_postfix(65536, bytes));
+    auto* destination = static_cast<std::uint32_t*>(GuestHeap::GuestHeapAlignForGpu_nid_postfix(65536, bytes));
+    std::fill_n(source, bytes / 4, 0x3c3c3c3cu);
+    std::fill_n(destination, bytes / 4, 0u);
+    std::vector<std::uint64_t> clocks(2, 0);
+    const auto drainsBefore = AgcDriver::DriverDetail::storesDrained.load();
+    const auto storesWithoutDrain = [] { return AgcDriver::DriverDetail::storesOnCpu.load() + AgcDriver::DriverDetail::storesOnGpu.load() + AgcDriver::DriverDetail::storesBehindCompletions.load(); };
+    const auto storesBefore = storesWithoutDrain();
+    submit(0, commands(memoryCopy(destination, source, bytes), gpuClockCopy(&clocks[0]), gpuClockCopy(&clocks[1]), writeData(&done, 1)));
+    waitFor(&done, 1, "the label after a GPU-clock COPY_DATA never landed");
+    AgcDriverWaitIdle_nid_postfix();
+    check(destination[0] == 0x3c3c3c3cu && destination[bytes / 4 - 1] == 0x3c3c3c3cu, "the GPU copy before the GPU-clock COPY_DATA did not land");
+    check(clocks[0] != 0 && clocks[1] >= clocks[0], "a GPU-clock COPY_DATA did not store an increasing clock");
+    check(AgcDriver::DriverDetail::storesDrained.load() == drainsBefore, "a GPU-clock COPY_DATA into host memory behind GPU work drained the device");
+    check(storesWithoutDrain() == storesBefore + 2, "a GPU-clock COPY_DATA into host memory behind GPU work was not stored without a drain");
+    GuestHeap::GuestHeapFree_nid_postfix(destination);
+    GuestHeap::GuestHeapFree_nid_postfix(source);
+}
+
 void labelResetByItsQueueBeforeItLanded(bool wide, std::size_t resetWord) {
     alignas(64) static volatile std::uint32_t gate = 0, second = 0;
     gate = 0;
@@ -761,11 +840,14 @@ void testSmallCopyBehindPendingSource() {
     }
     std::fill(destination, destination + smallWords, 0u);
     const auto before = AgcDriver::DriverDetail::copiesBehindPendingSources.load();
+    const auto pipelinedBefore = AgcDriver::DriverDetail::pipelinedCopiesBehindPendingSources.load();
     submit(0, commands(memoryCopy(source, produced, bytes), memoryCopy(destination, source, smallBytes), writeData(&copied, 1)));
     waitFor(&copied, 1, "the label after a small copy behind a pending source never landed");
     AgcDriverWaitIdle_nid_postfix();
     check(std::equal(destination, destination + smallWords, produced), "a small copy did not see the GPU copy into its source before it");
     check(AgcDriver::DriverDetail::copiesBehindPendingSources.load() == before, "a small copy queued behind the pipeline write into its source was recorded inline");
+    const bool copySync = std::getenv("APS5_COPY_SYNC") != nullptr;
+    check(AgcDriver::DriverDetail::pipelinedCopiesBehindPendingSources.load() == pipelinedBefore + (copySync ? 0u : 1u), copySync ? "a small copy queued behind the pipeline write into its source went on the GPU under APS5_COPY_SYNC" : "a small copy queued behind the pipeline write into its source was not recorded on the GPU behind it");
     std::fill(destination, destination + smallWords, 0u);
     const auto settled = AgcDriver::DriverDetail::copiesBehindPendingSources.load();
     submit(0, commands(memoryCopy(destination, produced, smallBytes), writeData(&settledCopied, 1)));
@@ -1100,6 +1182,63 @@ void testWorkerFailure() {
     check(expectFailure([&] { sceAgcDriverSubmitAcb(0x20, &packet); }) == messages[0], "subsequent ACB lost worker failure");
 }
 
+void testWaitProducerChain() {
+    using AgcDriver::DriverDetail::DriverTestAccess;
+    alignas(64) static volatile std::uint32_t gateFrozen = 0, gateA = 0, gateB = 0, gateC = 0;
+    alignas(64) static volatile std::uint32_t label = 0, scratch1 = 0, scratch2 = 0;
+
+    submit(0x20, commands(waitEqual(&gateFrozen, 1), writeData(&label, 0xAA)));
+    submit(0x21, commands(waitEqual(&gateA, 1), writeData(&scratch1, 1), waitEqual(&gateB, 1), writeData(&label, 0xAA)));
+    submit(0x22, commands(waitEqual(&gateC, 1), writeData(&scratch2, 1), writeData(&gateB, 1)));
+
+    const auto awaitedIs = [](volatile std::uint32_t* expected, std::uint32_t queue, const char* message) {
+        const auto address = reinterpret_cast<std::uintptr_t>(expected);
+        const auto start = std::chrono::steady_clock::now();
+        while (DriverTestAccess::AwaitedAddress(queue) != address) {
+            check(std::chrono::steady_clock::now() - start < std::chrono::seconds(10), message);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+    awaitedIs(&gateFrozen, 0x20, "queue 0x20 never reached the frozen gate wait");
+    awaitedIs(&gateA, 0x21, "queue 0x21 never reached the first producer gate");
+    awaitedIs(&gateC, 0x22, "queue 0x22 never reached its own gate");
+
+    const auto labelAddress = reinterpret_cast<std::uintptr_t>(&label);
+    std::uint64_t token1 = 0;
+    check(DriverTestAccess::FindWaitProducer(labelAddress, 4, token1) && token1 != 0, "no producer seen with two queues holding the awaited label");
+
+    gateA = 1;
+    awaitedIs(&gateB, 0x21, "queue 0x21 never advanced past the first gate");
+
+    std::uint64_t token2 = 0;
+    check(DriverTestAccess::FindWaitProducer(labelAddress, 4, token2), "producer lookup lost the advancing queue");
+    check(token2 != token1, "progress of queue 0x21 was invisible while the same label was frozen on queue 0x20");
+
+    gateC = 1;
+    waitFor(&scratch2, 1, "queue 0x22 never advanced behind queue 0x21's blocked label");
+    waitFor(&label, 0xAA, "the producer chain never wrote the awaited label");
+
+    alignas(64) static volatile std::uint32_t gateStep1 = 0, gateStep2 = 0, labelPair = 0;
+    submit(0x23, commands(waitEqual(&gateStep1, 1), waitEqual(&gateStep2, 1), writeData(&labelPair, 0xBB)));
+    submit(0x24, commands(waitEqual(&gateStep1, 1), waitEqual(&gateStep2, 1), writeData(&labelPair, 0xBB)));
+    awaitedIs(&gateStep1, 0x23, "queue 0x23 never reached the shared first gate");
+    awaitedIs(&gateStep1, 0x24, "queue 0x24 never reached the shared first gate");
+    const auto pairAddress = reinterpret_cast<std::uintptr_t>(&labelPair);
+    std::uint64_t tokenA = 0;
+    check(DriverTestAccess::FindWaitProducer(pairAddress, 4, tokenA) && tokenA != 0, "no producers seen for the paired wait");
+    gateStep1 = 1;
+    awaitedIs(&gateStep2, 0x23, "queue 0x23 never reached the shared second gate");
+    awaitedIs(&gateStep2, 0x24, "queue 0x24 never reached the shared second gate");
+    std::uint64_t tokenB = 0;
+    check(DriverTestAccess::FindWaitProducer(pairAddress, 4, tokenB), "paired producers were lost from the lookup");
+    check(tokenB != tokenA, "identical in-step progress on queues 0x23 and 0x24 was cancelled out of the motion token");
+    gateStep2 = 1;
+    waitFor(&labelPair, 0xBB, "the paired producers never wrote their awaited label");
+
+    gateFrozen = 1;
+    AgcDriverWaitIdle_nid_postfix();
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -1118,6 +1257,12 @@ int main(int argc, char** argv) {
             testReadOnlyResummarize();
             LibcRunShutdown_nid_postfix();
             std::puts("Read-only resummarize submission passed");
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--wait-producer-chain") {
+            testWaitProducerChain();
+            LibcRunShutdown_nid_postfix();
+            std::puts("AGC wait producer chain test passed");
             return 0;
         }
         const auto device = OpenVulkanTestDevice();
@@ -1211,6 +1356,8 @@ int main(int argc, char** argv) {
         testEvents();
         testValidation();
         testThreadDimensionGroups();
+        testSelfReferencingIndirectBuffer();
+        testChainedIndirectBuffers();
         testClearState();
         testSubmissions();
         testEndOfPipeInterrupts();
@@ -1237,6 +1384,7 @@ int main(int argc, char** argv) {
         testLabelResetByItsQueueBeforeItLanded();
         testWideLabelPartlyResetByItsQueueBeforeItLanded();
         testSmallCopyBehindPendingSource();
+        testGpuClockCopyBehindGpuWork();
         testRegisterList();
         testRegisteredFloatMode();
         testDispatchFloatMode();
