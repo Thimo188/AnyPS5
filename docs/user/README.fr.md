@@ -22,7 +22,7 @@ Inclut un [relinker](../../core/relinker) qui convertit l'exécutable au format 
 
 [Historique de progrès](https://boykopovar.github.io/AnyPS5/history.html)
 
-<sub>* Bibliothèques système : pourcentage des fonctions connues du projet à ce jour (déclarées dans [core/libs/prx](core/libs/prx)), et non de toutes les fonctions système de la PS5. Le total augmente à mesure que de nouvelles fonctions sont déclarées.</sub>
+<sub>* Bibliothèques système : pourcentage des fonctions connues du projet à ce jour (déclarées dans [core/libs/prx](../../core/libs/prx)), et non de toutes les fonctions système de la PS5. Le total augmente à mesure que de nouvelles fonctions sont déclarées.</sub>
 
 Les états non pris en charge ou inattendus lèvent une exception C++, généralement `std::runtime_error`. Une exception non interceptée affiche son résultat `what()` sur la sortie d'erreur standard et met fin au processus.
 
