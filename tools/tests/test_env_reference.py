@@ -216,6 +216,18 @@ class EnvReferenceTests(unittest.TestCase):
         found = env_reference.reads([root / "tools"])
         self.assertEqual(found, {"ANYPS5_NID_DB": [(source.as_posix(), 1, "string", "")]})
 
+    def test_absolute_scan_roots_exclude_tool_fixtures(self):
+        root = self.fixture()
+        (root / "tools" / "tests").mkdir(parents=True)
+        (root / "tools" / "tests" / "fixture.py").write_text('os.environ.get("ANYPS5_SAMPLE")\n', encoding="utf-8")
+        source = root / "tools" / "real.py"
+        source.write_text('os.environ.get("ANYPS5_REAL")\n', encoding="utf-8")
+        for scan_root in (root, root / "tools"):
+            with self.subTest(root=scan_root):
+                found = env_reference.reads([scan_root])
+                self.assertIn("ANYPS5_REAL", found)
+                self.assertNotIn("ANYPS5_SAMPLE", found)
+
     def fixture(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

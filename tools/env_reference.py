@@ -219,6 +219,10 @@ def source_files(root):
     root = Path(root)
     if not root.is_dir():
         return
+    try:
+        prefix = root.resolve().relative_to(Path(__file__).resolve().parents[1])
+    except ValueError:
+        prefix = Path(root.name) if root.name in ROOTS else Path()
     paths = []
     for current, dirs, files in os.walk(root):
         dirs[:] = [name for name in dirs if name not in SKIP]
@@ -226,7 +230,7 @@ def source_files(root):
         for filename in files:
             if "." in filename:
                 path = current_path / filename
-                if path.suffix in EXTENSIONS and not path.as_posix().startswith(FIXTURE_PREFIXES):
+                if path.suffix in EXTENSIONS and not (prefix / path.relative_to(root)).as_posix().startswith(FIXTURE_PREFIXES):
                     paths.append(path)
     paths.sort()
     yield from paths

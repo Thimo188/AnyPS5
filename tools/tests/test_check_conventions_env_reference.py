@@ -58,6 +58,18 @@ def findings_of(root, base, head, ref="base", directory="."):
 
 
 class EnvReferenceDiffTests(unittest.TestCase):
+    def test_new_tool_fixture_reads_do_not_require_documentation(self):
+        base = {DOC: "", SAMPLE: "int unrelated;\n"}
+        head = {"tools/tests/fixture.py": 'value = os.environ.get("ANYPS5_SAMPLE")\n'}
+        self.assertEqual(self.run_case(base, head), [])
+
+    def test_retained_tool_fixture_does_not_keep_a_removed_read_active(self):
+        base = {DOC: '| `ANYPS5_SAMPLE` | string |\n', SAMPLE: "int unrelated;\n",
+                "tools/real.py": 'value = os.environ.get("ANYPS5_SAMPLE")\n',
+                "tools/tests/fixture.py": 'value = os.environ.get("ANYPS5_SAMPLE")\n'}
+        findings = self.run_case(base, {"tools/real.py": None})
+        self.assertEqual(findings, [("env-reference", DOC, 0, "ANYPS5_SAMPLE has a row but the code no longer reads it")])
+
     def create_repository(self, base, head, target=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
