@@ -707,6 +707,11 @@ def validate_census(document):
         for run in item["runs"]:
             require(isinstance(run, dict) and type(run.get("missing_coverage")) is bool
                     and run.get("observation_scope") in ("unavailable", "lower-bound", "this-run-only"), "census: invalid run coverage")
+            require(type(run.get("incomplete")) is bool and type(run.get("recovered")) is bool, "census: invalid run flags")
+            integer(run.get("truncated_functions"), "census/run/truncated_functions")
+            lower = run["incomplete"] or run["recovered"] or run["truncated_functions"] > 0
+            expected_scope = "lower-bound" if lower else "this-run-only" if run["missing_coverage"] else "unavailable"
+            require(run["observation_scope"] == expected_scope, "census: run scope disagrees with runtime flags")
         for declaration in item["declarations"]:
             proof(declaration)
         require(item.get("build_match") is None, "census: unsupported build assertion")

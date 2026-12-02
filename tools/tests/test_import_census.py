@@ -677,6 +677,22 @@ class ImportCensusTests(unittest.TestCase):
                 line = next(line for line in output.splitlines() if line.startswith(ALPHA + " |"))
                 self.assertIn(qualifier, line)
 
+    def test_saved_run_scope_must_agree_with_runtime_flags(self):
+        import import_census
+        for field, value in (("incomplete", True), ("recovered", True), ("truncated_functions", 1), ("missing_coverage", False)):
+            with self.subTest(field=field):
+                path = self.write("audit.json", audit([row()]))
+                report = self.write("runtime.json", runtime(functions=[]))
+                census = self.build(self.manifest(self.title(audit_path=path, runtime_paths=[report])))
+                census["titles"][0]["runs"][0][field] = value
+                with self.assertRaises(import_census.CensusError):
+                    import_census.validate_census(census)
+        report = runtime(functions=[])
+        report["run"]["incomplete"] = True
+        path = self.write("runtime.json", report)
+        census = self.build(self.manifest(self.title(runtime_paths=[path])))
+        import_census.validate_census(census)
+
     def test_show_escapes_saved_action_kinds(self):
         import import_census
         path = self.write("audit.json", audit([row()]))
