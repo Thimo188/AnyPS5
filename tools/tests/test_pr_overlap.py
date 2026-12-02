@@ -621,6 +621,8 @@ class CommentStateTests(unittest.TestCase):
                 break
             step.append(line[indent:])
         self.step = "\n".join(step).replace("${{ github.event.repository.default_branch }}", "main")
+        if os.name == "nt":
+            self.step = 'jq() { command jq --binary "$@"; }\n' + self.step
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         (self.root / "overlap").mkdir()
