@@ -203,7 +203,8 @@ RuntimeAddress byteAddress(SpirvValueEmitContext& context, const IrValue& instru
     const auto offsetMsb = Binary(state, spv::OpBitwiseAnd, u32, offset, constant(~3u));
     const auto offsetLsb = Binary(state, spv::OpBitwiseAnd, u32, offset, constant(3u));
     const auto swizzled = add(mul(add(mul(indexMsb, resource.stride), offsetMsb), indices), add(Binary(state, spv::OpShiftLeftLogical, u32, indexLsb, constant(2u)), offsetLsb));
-    const auto linear = add(mul(resource.index, resource.stride), offset);
+    const bool indexedSb = ((resource.word3 >> 30u) & 3u) == 3u;
+    const auto linear = indexedSb ? add(resource.index, offset) : add(mul(resource.index, resource.stride), offset);
     const auto byte = add(Select(state, u32, resource.swizzle, swizzled, linear), soffset);
     const auto mode = field(state, resource.word3, 28u, 2u);
     const auto indexInBounds = less(resource.index, resource.records);
@@ -212,6 +213,7 @@ RuntimeAddress byteAddress(SpirvValueEmitContext& context, const IrValue& instru
     const auto raw = both(state, Binary(state, spv::OpULessThanEqual, boolean, soffset, resource.records), Select(state, boolean, resource.swizzle, both(state, less(resource.index, rawRecords), fits(offset, resource.stride)), fits(offset, rawRecords)));
     auto inBounds = Select(state, boolean, equal(state, mode, constant(0u)), structured, indexInBounds);
     inBounds = Select(state, boolean, less(mode, constant(2u)), inBounds, Select(state, boolean, equal(state, mode, constant(2u)), nonzero(state, resource.records), raw));
+    if (indexedSb) inBounds = nonzero(state, resource.records);
     inBounds = both(state, resource.valid, both(state, nonzero(state, field(state, resource.word3, 12u, 7u)), inBounds));
     return {byte, inBounds};
 }
