@@ -1,5 +1,6 @@
 import hashlib
 import io
+import re
 import subprocess
 import sys
 import tempfile
@@ -62,10 +63,10 @@ class ReplayTests(unittest.TestCase):
 
     def test_a_missing_replay_executable_stops_before_fetching(self):
         from unittest.mock import patch
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(prefix="library-oracle-(test)-") as directory:
             missing = Path(directory) / "library_oracle_replay"
             with patch.object(library_oracle, "fetch") as fetch, \
-                    self.assertRaisesRegex(SystemExit, f"no library_oracle_replay at {missing}; build it with: cmake --build "):
+                    self.assertRaisesRegex(SystemExit, re.escape(f"no library_oracle_replay at {missing}; build it with: cmake --build ")):
                 library_oracle.main(["rtc", "--build", directory, "--replay", str(missing)])
             fetch.assert_not_called()
 
