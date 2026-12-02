@@ -2,6 +2,7 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 build=${1:-$root/build}
+cmake --build "$build" --target macos_guest_thread_self
 guest=$build/macos-guest
 rm -rf "$guest"
 mkdir -p "$guest/libs"
