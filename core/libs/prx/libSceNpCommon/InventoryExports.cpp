@@ -2816,58 +2816,6 @@ int APS5_VABI _ZThn8_N3sce2np9LocalFileD0Ev() {
     NotImplemented_nid_no_patch(__func__);
 }
 
-int APS5_VABI _sceNpAllocatorFree() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-int APS5_VABI _sceNpAllocatorRealloc() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-int APS5_VABI _sceNpAllocatorStrdup() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-int APS5_VABI _sceNpAllocatorStrndup() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-int APS5_VABI _sceNpFree() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-int APS5_VABI _sceNpHeapFree() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-int APS5_VABI _sceNpHeapRealloc() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-int APS5_VABI _sceNpHeapStrdup() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-int APS5_VABI _sceNpHeapStrndup() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-int APS5_VABI _sceNpMalloc() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-int APS5_VABI _sceNpMsgPackStrUtilIsValidUtf8StringWithSize() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-int APS5_VABI _sceNpMsgPackStrUtilIsValidUtf8String() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-int APS5_VABI _sceNpRealloc() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
 int APS5_VABI sceNpJsonParse2ForNpExt() {
     NotImplemented_nid_no_patch(__func__);
 }
@@ -2888,15 +2836,7 @@ int APS5_VABI sceNpJwsHs256GetDecodeSize() {
     NotImplemented_nid_no_patch(__func__);
 }
 
-int APS5_VABI sceNpJwsHs256GetEncodeSize() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
 int APS5_VABI sceNpUtilNpIdToJid() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-int APS5_VABI sceNpUtilNumChars() {
     NotImplemented_nid_no_patch(__func__);
 }
 
@@ -2913,10 +2853,6 @@ int APS5_VABI sceNpUtilWebApiEnableNpDebug() {
 }
 
 int APS5_VABI sceNpUtilXmlGetOneChar() {
-    NotImplemented_nid_no_patch(__func__);
-}
-
-int APS5_VABI sceNpXmlParseInit() {
     NotImplemented_nid_no_patch(__func__);
 }
 
