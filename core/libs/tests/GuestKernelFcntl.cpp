@@ -652,11 +652,12 @@ static void StandardInputFlags() {
 static void PipeOwnerRoundTrips() {
     constexpr int GetOwnerCommand = 5;
     constexpr int SetOwnerCommand = 6;
+    const int process = getpid_nid_postfix();
     int pipe[2];
     Require(pipe_nid_postfix(pipe) == 0);
     Require(fcntl_nid_postfix(pipe[0], GetOwnerCommand) == 0);
-    Require(fcntl_nid_postfix(pipe[0], SetOwnerCommand, 4242) == 0);
-    Require(fcntl_nid_postfix(pipe[0], GetOwnerCommand) == 4242);
+    Require(fcntl_nid_postfix(pipe[0], SetOwnerCommand, process) == 0);
+    Require(fcntl_nid_postfix(pipe[0], GetOwnerCommand) == process);
     Require(fcntl_nid_postfix(pipe[0], SetOwnerCommand, 0) == 0);
     Require(fcntl_nid_postfix(pipe[0], GetOwnerCommand) == 0);
     Require(close_nid_postfix(pipe[0]) == 0 && close_nid_postfix(pipe[1]) == 0);
@@ -665,6 +666,7 @@ static void PipeOwnerRoundTrips() {
 static void PipeOwnerIsSharedByDuplicatesMadeBeforeTheFirstCall() {
     constexpr int GetOwnerCommand = 5;
     constexpr int SetOwnerCommand = 6;
+    const int process = getpid_nid_postfix();
     int pipe[2];
     Require(pipe_nid_postfix(pipe) == 0);
     const int copy = dup_nid_postfix(pipe[0]);
@@ -673,12 +675,12 @@ static void PipeOwnerIsSharedByDuplicatesMadeBeforeTheFirstCall() {
     const int second = std::max({pipe[1], copy, fromCommand}) + 1;
     const int moved = dup2_nid_postfix(pipe[0], second);
     Require(moved == second);
-    Require(fcntl_nid_postfix(copy, SetOwnerCommand, 4242) == 0);
-    Require(fcntl_nid_postfix(pipe[0], GetOwnerCommand) == 4242);
-    Require(fcntl_nid_postfix(moved, GetOwnerCommand) == 4242);
-    Require(fcntl_nid_postfix(fromCommand, GetOwnerCommand) == 4242);
-    Require(fcntl_nid_postfix(moved, SetOwnerCommand, 77) == 0);
-    Require(fcntl_nid_postfix(pipe[0], GetOwnerCommand) == 77 && fcntl_nid_postfix(copy, GetOwnerCommand) == 77);
+    Require(fcntl_nid_postfix(copy, SetOwnerCommand, process) == 0);
+    Require(fcntl_nid_postfix(pipe[0], GetOwnerCommand) == process);
+    Require(fcntl_nid_postfix(moved, GetOwnerCommand) == process);
+    Require(fcntl_nid_postfix(fromCommand, GetOwnerCommand) == process);
+    Require(fcntl_nid_postfix(moved, SetOwnerCommand, -process) == 0);
+    Require(fcntl_nid_postfix(pipe[0], GetOwnerCommand) == -process && fcntl_nid_postfix(copy, GetOwnerCommand) == -process);
     Require(close_nid_postfix(copy) == 0 && close_nid_postfix(moved) == 0 && close_nid_postfix(fromCommand) == 0);
     Require(close_nid_postfix(pipe[0]) == 0 && close_nid_postfix(pipe[1]) == 0);
 }

@@ -42,6 +42,7 @@
 
 namespace {
 
+constexpr int GuestEsrch = 3;
 constexpr int GuestEintr = 4;
 constexpr int GuestEbadf = 9;
 constexpr int GuestEdeadlk = 11;
@@ -106,6 +107,8 @@ constexpr std::uint32_t GetOwnerRequest = 0x4004667b;
 constexpr std::uint32_t DeviceTypeRequest = 0x4004667a;
 constexpr std::uint32_t DeviceNameRequest = 0x80106678;
 constexpr std::uint32_t ReadableRequest = 0x4004667f;
+constexpr std::uint32_t SetGroupRequest = 0x80047476;
+constexpr std::uint32_t GetGroupRequest = 0x40047477;
 constexpr std::uint32_t RequestIn = 0x80000000u;
 constexpr std::uint32_t RequestOut = 0x40000000u;
 constexpr std::uint32_t RequestVoid = 0x20000000u;
@@ -425,6 +428,29 @@ void SetCloseOnExec(int fd, bool value) {
     Materialize(fd).closeOnExec = value;
 }
 
+int& Owner(int fd) {
+    auto& owner = Materialize(fd).owner;
+    if (!owner) owner = std::make_shared<int>(0);
+    return *owner;
+}
+
+int GetSigioOwner(int fd, Kind kind, const char* function, const char* name) {
+    if (kind == Kind::File || kind == Kind::Directory || kind == Kind::ArchivedFile) return Fail(GuestEnotty);
+    if (kind != Kind::Pipe) Unsupported(function, name, kind, fd);
+    std::lock_guard lock(g_mutex);
+    return Owner(fd);
+}
+
+int SetSigioOwner(int fd, Kind kind, int owner, const char* function, const char* name) {
+    if (kind == Kind::File || kind == Kind::Directory || kind == Kind::ArchivedFile) return Fail(GuestEnotty);
+    if (kind != Kind::Pipe) Unsupported(function, name, kind, fd);
+    const int process = getpid_nid_postfix();
+    if (owner != 0 && owner != process && owner != -process) return Fail(GuestEsrch);
+    std::lock_guard lock(g_mutex);
+    Owner(fd) = owner;
+    return 0;
+}
+
 int RecordLock(int fd, int command, std::intptr_t argument) {
     const bool old = command <= OldSetLockWait;
     const int current = old ? command + (GetLock - OldGetLock) : command;
@@ -483,6 +509,19 @@ int ReadAheadControl(int fd, int command, std::intptr_t argument) {
     return 0;
 }
 
+}
+
+int File::PipeProcessGroup(int fd) {
+    return -GetSigioOwner(fd, Kind::Pipe, "tcgetpgrp", "TIOCGPGRP");
+}
+
+static int SetProcessGroup(int fd, Kind kind, int group, const char* function, const char* request) {
+    if (group == std::numeric_limits<int>::min()) return Fail(GuestEsrch);
+    return SetSigioOwner(fd, kind, -group, function, request);
+}
+
+int File::SetPipeProcessGroup(int fd, int group) {
+    return SetProcessGroup(fd, Kind::Pipe, group, "tcsetpgrp", "TIOCSPGRP");
 }
 
 namespace File {
@@ -547,17 +586,15 @@ int Fcntl(int fd, int command, std::intptr_t argument) {
             if (!kind) return Fail(GuestEbadf);
             return ChangeStatus(fd, *kind, SettableStatusFlags, static_cast<int>(argument), "fcntl");
         }
-        case GetOwner:
+        case GetOwner: {
+            const auto kind = Classify(fd, "fcntl");
+            if (!kind) return Fail(GuestEbadf);
+            return GetSigioOwner(fd, *kind, "fcntl", "F_GETOWN");
+        }
         case SetOwner: {
             const auto kind = Classify(fd, "fcntl");
             if (!kind) return Fail(GuestEbadf);
-            if (*kind != Kind::Pipe) Unsupported("fcntl", command == GetOwner ? "F_GETOWN" : "F_SETOWN", *kind, fd);
-            std::lock_guard lock(g_mutex);
-            auto& owner = Materialize(fd).owner;
-            if (!owner) owner = std::make_shared<int>(0);
-            if (command == GetOwner) return *owner;
-            *owner = static_cast<int>(argument);
-            return 0;
+            return SetSigioOwner(fd, *kind, static_cast<int>(argument), "fcntl", "F_SETOWN");
         }
         case OldGetLock:
         case OldSetLock:
@@ -621,6 +658,27 @@ int Ioctl(int fd, std::uint64_t request, void* argument) {
             : archived ? static_cast<int>(std::min<std::int64_t>(*archived, std::numeric_limits<int>::max()))
                        : Readable(fd, *kind, "ioctl");
         if (!GuestCopyOut_nid_no_patch(argument, &available, sizeof(available))) return Fail(GuestEfault);
+        return 0;
+    }
+    if (command == SetOwnerRequest && *kind != Kind::RandomDevice) {
+        int owner = 0;
+        std::memcpy(&owner, input.data(), sizeof(owner));
+        return SetSigioOwner(fd, *kind, owner, "ioctl", "FIOSETOWN");
+    }
+    if (command == GetOwnerRequest && *kind != Kind::RandomDevice) {
+        const int owner = GetSigioOwner(fd, *kind, "ioctl", "FIOGETOWN");
+        if (owner == -1 && *kind != Kind::Pipe) return -1;
+        if (!GuestCopyOut_nid_no_patch(argument, &owner, sizeof(owner))) return Fail(GuestEfault);
+        return 0;
+    }
+    if ((command == SetGroupRequest || command == GetGroupRequest) && *kind == Kind::Pipe && fd > 2) {
+        if (command == SetGroupRequest) {
+            int group = 0;
+            std::memcpy(&group, input.data(), sizeof(group));
+            return SetProcessGroup(fd, *kind, group, "ioctl", "TIOCSPGRP");
+        }
+        const int group = -GetSigioOwner(fd, *kind, "ioctl", "TIOCGPGRP");
+        if (!GuestCopyOut_nid_no_patch(argument, &group, sizeof(group))) return Fail(GuestEfault);
         return 0;
     }
     if (command == DeviceTypeRequest && *kind == Kind::Device && !IsKsemDescriptor(fd)) {
