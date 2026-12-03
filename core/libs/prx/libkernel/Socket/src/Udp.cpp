@@ -1603,13 +1603,29 @@ int GuestSockets::Stat(int descriptor, FileStat* status) {
     int count = 0;
     if (!receiveShut && QueuedBytes(*socket, count) == 0) available = count;
 #endif
+    bool peerClosed = false;
+    if (!receiveShut && available == 0) {
+#ifdef _WIN32
+        WSAPOLLFD entry{socket->value, POLLRDNORM, 0};
+        peerClosed = WSAPoll(&entry, 1, 0) > 0 && (entry.revents & POLLHUP) != 0;
+#elif defined(__APPLE__)
+        pollfd entry{socket->value, POLLIN, 0};
+        if (::poll(&entry, 1, 0) > 0 && socket->type == 1 && (entry.revents & POLLIN) != 0) {
+            char byte;
+            peerClosed = ::recv(socket->value, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0;
+        }
+#else
+        pollfd entry{socket->value, POLLIN | POLLRDHUP, 0};
+        peerClosed = ::poll(&entry, 1, 0) > 0 && (entry.revents & POLLRDHUP) != 0;
+#endif
+    }
     *status = FileStat{};
     if (socket->family == GuestUnix) {
         status->st_dev = NoDevice;
         status->st_ino = inode;
     }
     status->st_mode = 0140000;
-    if (!receiveShut || available > 0) status->st_mode |= 0444;
+    if ((!receiveShut && !peerClosed) || available > 0) status->st_mode |= 0444;
     if (!sendShut) status->st_mode |= 0222;
     status->st_size = available;
     status->st_blksize = static_cast<std::uint32_t>(sendBuffer);
