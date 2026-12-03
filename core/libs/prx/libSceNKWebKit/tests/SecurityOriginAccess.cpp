@@ -2,14 +2,21 @@
 #include "prx/libc/include/general/VabiMacros.hpp"
 #include "prx/libSceNKWebKit/libSceNKWebKit.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 using NKWebKit::WebCoreAbi::SecurityOrigin;
 using NKWebKit::WebCoreAbi::SecurityOriginData;
@@ -335,9 +342,57 @@ static void TestCanDisplay() {
     Require(!CanDisplay(origin, localFile));
     _ZN7WebCore14SecurityPolicy18setLocalLoadPolicyENS0_15LocalLoadPolicyE(NKWebKit::WebCoreAbi::AllowLocalLoadsForLocalOnly);
 
-    auto file = Create("file", "", "", "/tmp/a");
-    Require(ThrowsNotImplemented([&] { CanDisplay(file, localFile); }));
+    auto file = Create("file", "", "", "/nkwebkit-display/a");
+    Require(!CanDisplay(file, localFile));
     Require(CanDisplay(file, remote));
+    const auto root = std::filesystem::temp_directory_path()
+        / ("nkwebkit-display-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    Require(std::filesystem::create_directory(root));
+    std::ofstream(root / "a").put('a');
+    std::ofstream(root / "b").put('b');
+    const auto hostRoot = root.string();
+    AddPathAlias_nid_no_patch("/nkwebkit-display", hostRoot.c_str());
+    auto sameVolumeFile = MakeURL("file", "", "", "/nkwebkit-display/b");
+    auto missingFile = MakeURL("file", "", "", "/nkwebkit-display/missing");
+    Require(CanDisplay(file, sameVolumeFile));
+    Require(!CanDisplay(file, missingFile));
+    file->canLoadLocalResources = false;
+    Require(!CanDisplay(file, sameVolumeFile));
+    file->canLoadLocalResources = true;
+    file->filePath = String();
+    Require(!CanDisplay(file, sameVolumeFile));
+    auto upperFile = CreateFromData("FILE", "");
+    Require(upperFile->canLoadLocalResources && upperFile->filePath.impl);
+    Require(!CanDisplay(upperFile, missingFile));
+    upperFile->filePath = Make("/nkwebkit-display/a");
+    Require(CanDisplay(upperFile, sameVolumeFile));
+    Require(!CanDisplay(upperFile, missingFile));
+    auto lowerFile = CreateFromData("file", "");
+    lowerFile->filePath = Make("/nkwebkit-display/a");
+    Require(CanDisplay(lowerFile, sameVolumeFile));
+    Require(!CanDisplay(lowerFile, missingFile));
+    std::error_code removeError;
+#ifndef _WIN32
+    struct stat rootStatus {};
+    struct stat shmStatus {};
+    const auto otherRoot = std::filesystem::path("/dev/shm") / root.filename();
+    std::error_code createError;
+    if (::stat(hostRoot.c_str(), &rootStatus) == 0 && ::stat("/dev/shm", &shmStatus) == 0 && shmStatus.st_dev != rootStatus.st_dev
+        && std::filesystem::create_directory(otherRoot, createError)) {
+        std::ofstream(otherRoot / "c").put('c');
+        std::ofstream(otherRoot / "d").put('d');
+        const auto hostOtherRoot = otherRoot.string();
+        AddPathAlias_nid_no_patch("/nkwebkit-shm-display", hostOtherRoot.c_str());
+        auto otherVolumeFile = MakeURL("file", "", "", "/nkwebkit-shm-display/c");
+        auto otherFile = Create("file", "", "", "/nkwebkit-shm-display/d");
+        Require(CanDisplay(otherFile, otherVolumeFile));
+        Require(!CanDisplay(otherFile, sameVolumeFile));
+        Require(!CanDisplay(lowerFile, otherVolumeFile));
+        Require(!CanDisplay(upperFile, otherVolumeFile));
+        std::filesystem::remove_all(otherRoot, removeError);
+    }
+#endif
+    std::filesystem::remove_all(root, removeError);
 
     RegisterLocal("feed");
     Require(!CanDisplay(origin, MakeURL("feed", "example.com", "", "/", false)));
