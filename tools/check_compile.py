@@ -16,9 +16,10 @@ import base_ref
 
 CPP =(".cpp", ".cc", ".cxx", ".c")
 HEADERS = (".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", ".tpp")
-DROP = ("-c", "-MD", "-MMD", "-MP", "-fsyntax-only", "-fno-syntax-only", "-save-temps", "--save-temps",
+DROP = ("-c", "-MD", "-MMD", "--write-dependencies", "--write-user-dependencies",
+        "-MP", "-fsyntax-only", "-fno-syntax-only", "-save-temps", "--save-temps",
         "-save-temps=cwd", "-save-temps=obj", "--save-temps=cwd", "--save-temps=obj")
-DROP_WITH_VALUE = ("-o", "-MT", "-MF", "-MQ", "-MJ")
+DROP_WITH_VALUE = ("-o", "--output", "-MT", "-MF", "-MQ", "-MJ")
 PREPROCESSING = ("-E", "--preprocess", "-M", "--dependencies", "-MM", "--user-dependencies",
                  "-MG", "--print-missing-file-dependencies", "-P", "--no-line-commands",
                  "-C", "-CC", "-dM", "-dD", "-dI")
@@ -36,9 +37,10 @@ WITH_VALUE = ("-I", "-L", "-F", "-B", "-D", "-U", "-x", "-include", "--include",
               "-arch", "-std", "-T", "-u", "-e", "--param", "-Xclang", "-Xpreprocessor", "-Xassembler", "-Xlinker",
               "-fdebug-compilation-dir", "-fcoverage-compilation-dir", "-resource-dir", "-working-directory",
               "-include-pch", "-mllvm", "-fprofile-list", "-fprofile-remapping-file", "-fcrash-diagnostics-dir",
-              "-fpass-plugin", "-fplugin", "-load", "-fprofile-use", "-fprofile-sample-use", "-fprofile-instr-use")
+              "-fpass-plugin", "-fplugin", "-load", "-fprofile-use", "-fprofile-sample-use", "-fprofile-instr-use",
+              "-object-file-name")
 WITHOUT_VALUE = (*DROP, *PREPROCESSING, "-S", "-fsyntax-only", "-Werror", "-Wall", "-Wextra",
-                 "-pedantic", "-pedantic-errors", "-pthread", "-pipe", "-v")
+                 "-pedantic", "-pedantic-errors", "-pthread", "-pipe", "-v", "-object")
 JOINED_OPTIONS = ("-I", "-L", "-F", "-B", "-D", "-U", "-O", "-g", "-W")
 FORWARDED_SAFE = ("-fno-spell-checking", "-fno-caret-diagnostics", "-fno-color-diagnostics",
                   "-fno-diagnostics-show-option")
@@ -413,17 +415,27 @@ def launcher_prefix(arguments):
     return arguments[:1]
 
 
+def is_joined_output_option(argument):
+    return (argument.startswith("-o") and len(argument) > 2
+            and argument not in ("-object", "-object-file-name")
+            and not argument.startswith("-object-file-name="))
+
+
+def expand_compiler_arguments(arguments, directory):
+    windows = False
+    if any(argument.startswith("@") for argument in arguments[1:]):
+        compiler = PureWindowsPath(arguments[0]).stem.lower()
+        if compiler in ("cl", "clang-cl") or "--driver-mode=cl" in arguments:
+            raise ValueError("cl-mode compiler response files are unsupported; provide expanded arguments")
+        windows = response_quoting(arguments[1:]) == "windows"
+    return [arguments[0], *expand_response_files(arguments[1:], directory, windows=windows)]
+
+
 def syntax_arguments(arguments, directory, source):
     validate_arguments(arguments)
     if prefix := launcher_prefix(arguments):
         return [*prefix, *syntax_arguments(arguments[len(prefix):], directory, source)]
-    windows = False
-    if any(argument.startswith("@") for argument in arguments[1:]):
-        compiler = Path(arguments[0]).stem.lower()
-        if compiler in ("cl", "clang-cl") or "--driver-mode=cl" in arguments:
-            raise ValueError("cl-mode compiler response files are unsupported; provide expanded arguments")
-        windows = response_quoting(arguments[1:]) == "windows"
-    arguments = [arguments[0], *expand_response_files(arguments[1:], directory, windows=windows)]
+    arguments = expand_compiler_arguments(arguments, directory)
     wanted = real(source)
     trimmed = [arguments[0]]
     index = 1
@@ -471,7 +483,11 @@ def syntax_arguments(arguments, directory, source):
         if not positional and argument.startswith(("-save-temps=", "--save-temps=")):
             index += 1
             continue
-        if not positional and (argument in (*DROP, *PREPROCESSING) or argument.startswith(("-MT", "-MF", "-MQ", "-MJ"))):
+        if not positional and argument == "--output=":
+            raise ValueError(f"missing operand for {argument}")
+        if not positional and (argument in (*DROP, *PREPROCESSING)
+                               or is_joined_output_option(argument)
+                               or argument.startswith(("--output=", "-MT", "-MF", "-MQ", "-MJ"))):
             index += 1
             continue
         if not positional and argument in ("-fdiagnostics-format=json-file", "-fdiagnostics-format=sarif-file"):
@@ -549,18 +565,26 @@ def compilation_output(entry):
         return output if isinstance(output, str) and output and "\0" not in output else None
     try:
         arguments = entry["arguments"] if "arguments" in entry else command_arguments(entry["command"])
-        start = len(launcher_prefix(arguments)) + 1
+        validate_arguments(arguments)
+        while prefix := launcher_prefix(arguments):
+            arguments = arguments[len(prefix):]
+            validate_arguments(arguments)
+        arguments = expand_compiler_arguments(arguments, Path(entry.get("directory", ".")))
     except (OSError, ValueError):
         return None
-    operands = iter(arguments[start:])
+    operands = iter(arguments[1:])
     for argument in operands:
         if argument == "--":
             break
-        if argument == "-o":
+        if argument in ("-o", "--output"):
             output = next(operands, None)
+        elif argument.startswith("--output="):
+            output = argument.partition("=")[2]
         elif argument in (*WITH_VALUE, *DROP_WITH_VALUE):
             next(operands, None)
-    return output or None
+        elif is_joined_output_option(argument):
+            output = argument[2:]
+    return output if output and "\0" not in output else None
 
 
 def ninja_header_owners(build, outputs, headers, normalize):
