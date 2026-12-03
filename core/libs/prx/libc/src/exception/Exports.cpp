@@ -8,10 +8,13 @@
 #include "Personality.cpp"
 
 #include "prx/libc/include/General.hpp"
-#include "prx/libc/include/general/ExportMacros.hpp"
 #include "prx/libc/include/specifics/gcc/SymbolAlias.hpp"
 
-extern "C" [[noreturn]] GCC_HIDDEN_FN void APS5_VABI LibcRuntimeAssertion(const char*, int, const char*, const char*) { std::abort(); }
+extern "C" [[noreturn]] GCC_HIDDEN_FN void APS5_VABI LibcRuntimeAssertion(const char* file, int line, const char* function, const char* condition) {
+    std::fprintf(stderr, "%s:%d: %s: Assertion '%s' failed.\n", file, line, function, condition);
+    std::fflush(stderr);
+    std::abort();
+}
 
 GCC_LOCAL_ALIAS(_ZSt21__glibcxx_assert_failPKciS0_S0_, LibcRuntimeAssertion);
 GCC_GLOBAL_ALIAS(__cxa_free_exception, __cxa_free_exception_nid_postfix);
@@ -33,6 +36,8 @@ GCC_GLOBAL_ALIAS(_Unwind_Resume, _Unwind_Resume_nid_postfix);
 GCC_GLOBAL_ALIAS(_Unwind_RaiseException, _Unwind_RaiseException_nid_postfix);
 GCC_GLOBAL_ALIAS(_Unwind_Resume_or_Rethrow, _Unwind_Resume_or_Rethrow_nid_postfix);
 GCC_GLOBAL_ALIAS(_Unwind_DeleteException, _Unwind_DeleteException_nid_postfix);
+
+[[noreturn]] void APS5_VABI __cxa_call_unexpected_nid_postfix(void* exception) { __cxa_call_terminate_nid_postfix(exception); }
 
 #ifdef _WIN32
 extern "C" {
@@ -80,10 +85,3 @@ void* NativeInitPrimaryException(void* object, std::type_info* type, void (*dest
 }
 }
 #endif
-
-APS5_EXPORT("8Vs1AjNm2mE", _ZTSN10__cxxabiv117__class_type_infoE);
-APS5_EXPORT("bPUMNZBqRqQ", _ZTSN10__cxxabiv117__pbase_type_infoE);
-APS5_EXPORT("UVft3+rc06o", _ZTSN10__cxxabiv119__pointer_type_infoE);
-APS5_EXPORT("4ZXlZy7iRWI", _ZTSN10__cxxabiv120__function_type_infoE);
-APS5_EXPORT("AQlqO860Ztc", _ZTSN10__cxxabiv120__si_class_type_infoE);
-APS5_EXPORT("I1Ru2fZJDoE", _ZTSN10__cxxabiv121__vmi_class_type_infoE);

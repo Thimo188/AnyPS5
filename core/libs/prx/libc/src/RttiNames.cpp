@@ -3,6 +3,24 @@
 
 extern "C" {
 
+extern const char LibcGuest_ZTSN10__cxxabiv117__class_type_infoE_nid_no_patch[] = "N10__cxxabiv117__class_type_infoE";
+APS5_EXPORT("8Vs1AjNm2mE", LibcGuest_ZTSN10__cxxabiv117__class_type_infoE_nid_no_patch);
+
+extern const char LibcGuest_ZTSN10__cxxabiv117__pbase_type_infoE_nid_no_patch[] = "N10__cxxabiv117__pbase_type_infoE";
+APS5_EXPORT("bPUMNZBqRqQ", LibcGuest_ZTSN10__cxxabiv117__pbase_type_infoE_nid_no_patch);
+
+extern const char LibcGuest_ZTSN10__cxxabiv119__pointer_type_infoE_nid_no_patch[] = "N10__cxxabiv119__pointer_type_infoE";
+APS5_EXPORT("UVft3+rc06o", LibcGuest_ZTSN10__cxxabiv119__pointer_type_infoE_nid_no_patch);
+
+extern const char LibcGuest_ZTSN10__cxxabiv120__function_type_infoE_nid_no_patch[] = "N10__cxxabiv120__function_type_infoE";
+APS5_EXPORT("4ZXlZy7iRWI", LibcGuest_ZTSN10__cxxabiv120__function_type_infoE_nid_no_patch);
+
+extern const char LibcGuest_ZTSN10__cxxabiv120__si_class_type_infoE_nid_no_patch[] = "N10__cxxabiv120__si_class_type_infoE";
+APS5_EXPORT("AQlqO860Ztc", LibcGuest_ZTSN10__cxxabiv120__si_class_type_infoE_nid_no_patch);
+
+extern const char LibcGuest_ZTSN10__cxxabiv121__vmi_class_type_infoE_nid_no_patch[] = "N10__cxxabiv121__vmi_class_type_infoE";
+APS5_EXPORT("I1Ru2fZJDoE", LibcGuest_ZTSN10__cxxabiv121__vmi_class_type_infoE_nid_no_patch);
+
 extern const char LibcGuest_ZTSSt8bad_cast_nid_no_patch[] = "St8bad_cast";
 APS5_EXPORT("--fMWwCvo+c", LibcGuest_ZTSSt8bad_cast_nid_no_patch);
 
