@@ -201,7 +201,7 @@ void VerifyTessellationInstancePatches() {
 }
 
 std::vector<std::uint8_t> Version63Bytes(std::vector<std::uint8_t> bytes) {
-    Require(bytes.size() > 16u && bytes[4] == 64u);
+    Require(bytes.size() > 16u && bytes[4] == 65u);
     const auto replay = ShaderRecompiler::RequestSerializer{}.Deserialize(EncodeBase64(bytes));
     Require(replay.request.context.splitState.empty());
     const std::size_t barycentrics = replay.request.graphics.has_value() && replay.request.graphics->emulateBarycentrics ? 1u : 0u;
@@ -796,7 +796,7 @@ int VerifyVersion56Compatibility() {
         version40[4] = 40u;
         const auto replay40 = serializer.Deserialize(EncodeBase64(version40));
         Require(!replay40.request.target.float32DenormPreserve && replay40.request.target.float32FlushToZero == !preserve);
-        for (const std::uint8_t unwritten : {58u, 59u, 60u, 61u, 65u}) {
+        for (const std::uint8_t unwritten : {58u, 59u, 60u, 61u, 66u}) {
             auto future = bytes;
             future[4] = unwritten;
             bool futureRejected = false;
@@ -1248,7 +1248,7 @@ void VerifySingleSampleVersion63() {
             Require(replay.request.target.maxImageArrayLayers == (version >= 57u ? 4097u : 0u) && replay.request.target.fixedPushSlots == (version >= 57u) && replay.request.target.spannedAnySubgroup == (version >= 62u));
         }
     }
-    for (const auto [version, dither] : {std::pair{63u, 5u}, std::pair{65u, 3u}}) {
+    for (const auto [version, dither] : {std::pair{63u, 5u}, std::pair{66u, 3u}}) {
         auto invalid = first;
         invalid[4] = version;
         invalid[ditherByte] = dither;
@@ -1269,7 +1269,14 @@ void VerifySplitState() {
     request.context.splitState = state;
     const auto encoded = serializer.Serialize(request);
     auto bytes = DecodeBase64(encoded);
-    Require(bytes[4] == 64u);
+    Require(bytes[4] == 65u);
+    ShaderRecompiler::RecompileRequest fourWordHeader{};
+    const std::vector<std::uint32_t> version64State{3u, 7u, 11u, 13u, 17u};
+    fourWordHeader.context.splitState = version64State;
+    auto version64 = DecodeBase64(serializer.Serialize(fourWordHeader));
+    version64[4] = 64u;
+    const std::vector<std::uint32_t> upgraded{3u, 7u, 11u, 13u, 0u, 0u, 17u};
+    Require(std::ranges::equal(serializer.Deserialize(EncodeBase64(version64)).request.context.splitState, upgraded));
     const auto replay = serializer.Deserialize(encoded);
     Require(std::ranges::equal(replay.request.context.splitState, state));
     Require(serializer.Serialize(replay.request) == encoded);
