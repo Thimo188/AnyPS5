@@ -1,3 +1,4 @@
+#include "../../../tests/GuardedBuffer.hpp"
 #include "prx/libSceIcu/libSceIcu.hpp"
 #include <array>
 #include <cstddef>
@@ -440,6 +441,15 @@ void ResourceVersion() {
     RequireThrows([&] {
         ures_getVersion_nid_postfix(guest, reinterpret_cast<std::uint8_t*>(1));
     }, "unwritable version destination throws");
+
+    GuardedBuffer output;
+    for (std::size_t writable = 1; writable < version.size(); ++writable) {
+        auto* destination = output.At<std::uint8_t>(writable);
+        RequireThrows([&] { ures_getVersion_nid_postfix(guest, destination); },
+                      "partially writable version destination throws");
+        for (std::size_t index = 0; index < writable; ++index)
+            Require(destination[index] == 0xa5, "failed version write preserves the writable prefix");
+    }
 }
 
 } // namespace

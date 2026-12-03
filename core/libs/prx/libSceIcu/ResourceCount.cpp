@@ -11,6 +11,7 @@
 
 #include "prx/libSceIcu/libSceIcu.hpp"
 #include "prx/libc/include/General.hpp"
+#include "prx/libc/include/GuestArena.hpp"
 #include "unicode/uversion.h"
 #include <array>
 #include <cerrno>
@@ -407,8 +408,10 @@ extern "C" void APS5_VABI ures_getVersion_nid_postfix(
     UVersionInfo parsed{};
     const int saved = errno;
     u_versionFromString(parsed, version.c_str());
+    const GuestArena::HostWrite access(versionInfo, sizeof(parsed));
+    const bool writable = access.Open() && GuestWritable_nid_no_patch(versionInfo, sizeof(parsed));
     errno = saved;
-    if (!CopyOut(versionInfo, parsed, sizeof(parsed))) NotImplemented_nid_no_patch(__func__);
+    if (!writable || !CopyOut(versionInfo, parsed, sizeof(parsed))) NotImplemented_nid_no_patch(__func__);
 }
 
 extern "C" std::int32_t APS5_VABI ures_countArrayItems_nid_postfix(
