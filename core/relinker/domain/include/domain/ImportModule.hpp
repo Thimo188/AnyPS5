@@ -72,6 +72,11 @@ inline std::string ImportModule(const std::string& symbol, const std::map<std::u
     const auto normalized = ImportModuleName(name);
     auto lookup = normalized;
     if (lookup == "libmonosgen") lookup = "libmonosgen-2_0";
+    if (lookup == "libSceLibreSSl3") lookup = "libSceLibreSsl3";
+    if (lookup == "libSceLibreSSL") lookup = "libSceLibreSsl";
+    if (lookup == "libSceJson") lookup = "libSceJson2";
+    if (lookup == "libSceAudiodec") lookup = "libSceAudiodec_native";
+    if (lookup == "libSceAjm") lookup = "libSceAjm_native";
     if (lookup == "libSceGnmDriver") lookup = "libSceGnmDriver_padebug";
     if (lookup == "libSceSsl") lookup = "libSceSsl2";
     const auto findMatch = [&](const std::string& candidate) {
