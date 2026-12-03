@@ -71,6 +71,23 @@ static bool PaddingKept(const T& object, std::size_t fieldBytes) {
 }
 
 int main() {
+    for (const auto address : {std::uintptr_t{0}, std::uintptr_t{0x10}, ~std::uintptr_t{0}}) {
+        const auto* user = reinterpret_cast<const UserObject*>(address);
+        const auto* onlineId = reinterpret_cast<const NpOnlineIdObject*>(address);
+        Require(_ZNK3sce2np4User7IsEmptyEv(user));
+        Require(_ZNK3sce2np4User9GetUserIdEv(user) == USER_SERVICE_USER_ID_INVALID);
+        Require(!_ZNK3sce2np4User10IsLoggedInEv(user));
+        Require(!_ZNK3sce2np4User7IsGuestEv(user));
+        Require(_ZNK3sce2np10NpOnlineId7IsEmptyEv(onlineId));
+        std::uint64_t account = 0x1234;
+        bool hasAccount = true;
+        Require(_ZNK3sce2np4User12GetAccountIdEPm(user, &account) == static_cast<int>(0x80550003));
+        Require(account == 0x1234);
+        Require(_ZNK3sce2np4User12HasAccountIdEPb(user, &hasAccount) == static_cast<int>(0x80550003));
+        Require(hasAccount);
+        Require(_ZNK3sce2np4User25GetAccountIdFromRegistoryEPm(user, &account) == static_cast<int>(0x80550003));
+        Require(account == 0x1234);
+    }
     NpOnlineIdObject online;
     std::memset(&online, 0xa5, sizeof(online));
     _ZN3sce2np10NpOnlineIdC1Ev(&online);
