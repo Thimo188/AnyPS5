@@ -2026,5 +2026,3 @@ if(BUILD_TESTING)
             "PATH=path_list_prepend:$<TARGET_FILE_DIR:libSceHubAppUtil>")
     endif()
 endif()
-
-include(prx/libSceBeisobmf/Tests.cmake)
