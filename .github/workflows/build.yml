@@ -346,7 +346,7 @@ jobs:
         run: |
           curl -sSfL -o "$RUNNER_TEMP/winlibs.zip" "https://github.com/brechtsanders/winlibs_mingw/releases/download/$WINLIBS_RELEASE/$WINLIBS_ZIP"
           echo "$WINLIBS_SHA256  $RUNNER_TEMP/winlibs.zip" | sha256sum -c -
-          7z x "$RUNNER_TEMP/winlibs.zip" -oC:/winlibs > /dev/null
+          7z x "$RUNNER_TEMP/winlibs.zip" -oC:/winlibs -y > /dev/null
       - if: runner.os == 'Windows'
         run: echo 'C:\winlibs\mingw64\bin' >> "$GITHUB_PATH"
       - if: ${{ matrix.architectures == 'x86_64' }}
@@ -858,7 +858,7 @@ jobs:
         run: |
           curl -sSfL -o "$RUNNER_TEMP/winlibs.zip" "https://github.com/brechtsanders/winlibs_mingw/releases/download/$WINLIBS_RELEASE/$WINLIBS_ZIP"
           echo "$WINLIBS_SHA256  $RUNNER_TEMP/winlibs.zip" | sha256sum -c -
-          7z x "$RUNNER_TEMP/winlibs.zip" -oC:/winlibs > /dev/null
+          7z x "$RUNNER_TEMP/winlibs.zip" -oC:/winlibs -y > /dev/null
       - run: echo 'C:\winlibs\mingw64\bin' >> "$GITHUB_PATH"
       - name: Build the Vulkan loader
         if: github.event_name != 'pull_request'
