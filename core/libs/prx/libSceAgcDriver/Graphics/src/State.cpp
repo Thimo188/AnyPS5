@@ -1435,7 +1435,7 @@ ShaderStages DecodeShaderStages(const QueueState& queue, bool vertexWorkgroup) {
         validate(outputType == 2 || (outputType == 1 && (!vertexWorkgroup || inputPrimitive == 2)) || (outputType == 0 && !vertexWorkgroup), "VGT_GS_OUT_PRIM_TYPE other than a triangle strip, a line strip from a geometry program or a line list, or a point list from a geometry program, is unsupported");
         const auto outputSize = outputType == 0 ? 1u : outputType == 1 ? 2u : 3u;
         const auto verticesPerPrimitive = vertexWorkgroup ? outputSize : read(queue.context, 0x2ce);
-        validate((inputPrimitive == 1 || inputPrimitive == 2 || inputPrimitive == 4 || inputPrimitive == 5 || inputPrimitive == 6) && verticesPerPrimitive >= outputSize, "unsupported geometry input or output assembly");
+        validate((inputPrimitive == 1 || inputPrimitive == 2 || inputPrimitive == 4 || inputPrimitive == 5 || inputPrimitive == 6 || (!vertexWorkgroup && (inputPrimitive == 7 || inputPrimitive == 17))) && verticesPerPrimitive >= outputSize, "unsupported geometry input or output assembly");
         const auto inputSize = inputPrimitive == 1 ? 1u : inputPrimitive == 2 ? 2u : 3u;
         validate(vertices >= inputSize && maxVertices != 0 && (!vertexWorkgroup || maxVertices >= inputSize) && maxVertices <= 256 && verticesPerPrimitive <= 256, "invalid geometry subgroup output");
         const auto inputStep = inputPrimitive == 5 || inputPrimitive == 6 ? 1u : inputSize;
@@ -1795,9 +1795,9 @@ State DecodeState(const QueueState& queue, bool vertexWorkgroup) {
         case 3: result.topology = VK_PRIMITIVE_TOPOLOGY_LINE_STRIP; break;
         case 7:
         case 17:
-            Require(result.stages.path == ShaderPath::Vertex, "rect-list requires vertex routing");
-            result.rectList = true;
-            result.topology = VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+            Require(result.stages.path == ShaderPath::Vertex || (result.stages.path == ShaderPath::Geometry && result.stages.mesh.has_value()), "rect-list requires vertex or geometry routing");
+            result.rectList = result.stages.path == ShaderPath::Vertex;
+            result.topology = result.rectList ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
             break;
         case 9: result.topology = VK_PRIMITIVE_TOPOLOGY_PATCH_LIST; break;
         case 4: result.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; break;
@@ -1814,7 +1814,7 @@ State DecodeState(const QueueState& queue, bool vertexWorkgroup) {
         default: throw std::runtime_error("AGC graphics: unsupported primitive type " + std::to_string(primitive));
     }
     APS5_LOG_OUT_DEBUG("Topology=%u", static_cast<unsigned>(result.topology));
-    result.primitiveRestart = read(queue.userConfig, 0x24b, RegisterBank::UserConfig) != 0 && !result.rectList && !result.quadList && result.topology != VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+    result.primitiveRestart = read(queue.userConfig, 0x24b, RegisterBank::UserConfig) != 0 && !result.rectList && !result.quadList && primitive != 7 && primitive != 17 && result.topology != VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
     zero(cx, 0x207, ~(LayerExports | ClipCullExports | ((result.vertexPoints || (result.stages.mesh.has_value() && result.stages.mesh->outputPrimitiveSize == 1u)) ? 1u << 16u : inactiveVertexPointSize(queue))), "layer, viewport or auxiliary vertex exports");
     Require(std::popcount(read(cx, 0x207) & 0xffffu) <= 8, "more than eight clip and cull distances are unsupported");
     result.paClVsOutCntl = read(cx, 0x207);
