@@ -5954,3 +5954,6 @@ Inventory prose retains historical counts; use the [generated progress report](h
 - [WKAXObject property getters](../../../core/libs/prx/libSceNKWebKit/src/AccessibilityObject.cpp) (libSceNKWebKit) - accessibility objects are test-driven until accessibility tree queries produce them.
 - [WKPopupMenuItem property queries](../../../core/libs/prx/libSceNKWebKit/src/PopupMenuItem.cpp) (libSceNKWebKit) - state fields are test-driven until a real popup menu source is connected.
 - [WKOpenPanelResultListener functions](../../../core/libs/prx/libSceNKWebKit/src/OpenPanelResultListener.cpp) (libSceNKWebKit) - nothing in the library creates a WKOpenPanelResultListener (no UI client requests open panels); stored results are not consumed by a file picker dialog; upstream invalidates the listener after the first call, and a null file array is treated as empty.
+### Scalar data exports
+
+- [Scalar data exports](../../../core/libs/prx/libSceNKWebKit/Export.cpp) - `WebCore::BlobDataItem::toEndOfFile` and `WebCoreHas3DRendering` expose their observed initial values. The rendering flag is writable, but WebCore rendering is not implemented by these exports; no game compatibility is implied.

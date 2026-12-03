@@ -122,7 +122,6 @@
 #include "prx/libSceNKWebKit/include/URLDecompositionExports.hpp"
 
 #include "prx/libSceNKWebKit/include/HttpHeaderMapExports.hpp"
-
 #include "prx/libSceNKWebKit/include/AccessibilityObjectExports.hpp"
 #include "prx/libSceNKWebKit/include/CacheControlExports.hpp"
 #include "prx/libSceNKWebKit/include/FloatSizeExports.hpp"
@@ -155,3 +154,4 @@
 #include "prx/libSceNKWebKit/include/SQLiteExports.hpp"
 #include "prx/libSceNKWebKit/include/SQLiteFileSystemDatabaseExports.hpp"
 #include "prx/libSceNKWebKit/include/DisplayListDrawGlyphsExports.hpp"
+#include "prx/libSceNKWebKit/include/ScalarData.hpp"
