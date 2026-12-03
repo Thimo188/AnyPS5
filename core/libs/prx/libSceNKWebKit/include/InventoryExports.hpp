@@ -1115,7 +1115,6 @@ int APS5_VABI _ZN3WTF31NonSharedCharacterBreakIteratorD2Ev();
 int APS5_VABI _ZN3WTF37canCurrentThreadAccessThreadLocalDataERNS_6ThreadE();
 double APS5_VABI _ZN3WTF37parseDateFromNullTerminatedCharactersEPKc(const char* dateString);
 double APS5_VABI _ZN3WTF37parseDateFromNullTerminatedCharactersEPKcRb(const char* dateString, bool* isLocalTime);
-int APS5_VABI _ZN3WTF3URL23fakeURLWithRelativePartENS_10StringViewE();
 int APS5_VABI _ZN3WTF6String24numberToStringFixedWidthEdj();
 int APS5_VABI _ZN3WTF6String28numberToStringFixedPrecisionEdjNS_29TrailingZerosTruncatingPolicyE();
 int APS5_VABI _ZN3WTF6String28numberToStringFixedPrecisionEfjNS_29TrailingZerosTruncatingPolicyE();
