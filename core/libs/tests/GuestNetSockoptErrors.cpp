@@ -8,6 +8,7 @@
 #include <source_location>
 #include "prx/libc/include/General.hpp"
 #include "prx/libSceNet/libSceNet.hpp"
+#include "prx/libkernel/include/Api.hpp"
 
 static void Require(bool condition, std::source_location location = std::source_location::current()) {
     if (!condition) {
@@ -230,6 +231,18 @@ int main() {
     }
     if (stream6 >= 0) RequireError(SetOption(stream6, 41, 27, nullptr, sizeof(one)), fault);
 
+    const int kernelStream = socket_nid_postfix(2, 1, 0);
+    Require(kernelStream >= 0);
+    for (const int descriptor : {stream, kernelStream}) {
+        for (const auto option : {0x1008, 0x80}) {
+            alignas(std::uint32_t) std::array<std::uint8_t, 8> aliased{};
+            auto* aliasedLength = reinterpret_cast<std::uint32_t*>(aliased.data());
+            *aliasedLength = static_cast<std::uint32_t>(aliased.size());
+            Require(GetOption(descriptor, socketLevel, option, aliased.data(), aliasedLength) == 0);
+            Require(*aliasedLength == (option == 0x80 ? 8u : 4u));
+        }
+    }
+    Require(close_nid_postfix(kernelStream) == 0);
     Require(sceNetSocketClose(stream) == 0 && sceNetSocketClose(datagram) == 0);
     if (stream6 >= 0) Require(sceNetSocketClose(stream6) == 0);
 }
