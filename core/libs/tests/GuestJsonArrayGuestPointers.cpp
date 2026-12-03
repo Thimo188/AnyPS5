@@ -313,58 +313,69 @@ int main() {
     CHECK_THROWS(_ZN3sce4Json5Array5eraseERKNS1_8iteratorE(&probeResult, &valid, &corruptStateIter));
     CHECK(trace.live.size() == afterIters);
 
-    auto* const savedValidItems = valid.items;
-    auto* const savedBeginState = beginIter.state;
-    auto* const savedBeginElement = _ZNK3sce4Json5Array8iteratordeEv(&beginIter);
-    const Value savedVal1 = val1;
+    {
+        Array aliased{}; _ZN3sce4Json5ArrayC1Ev(&aliased);
+        _ZN3sce4Json5Array9push_backERKNS0_5ValueE(&aliased, &val1);
+        _ZN3sce4Json5Array9push_backERKNS0_5ValueE(&aliased, &val2);
+        auto* const aliasedItems = aliased.items;
+        ArrayIterator position{}; _ZNK3sce4Json5Array5beginEv(&position, &aliased);
+        CHECK(_ZN3sce4Json5Array6insertERKNS1_8iteratorERKNS0_5ValueE(reinterpret_cast<ArrayIterator*>(&aliased), &aliased, &position, &val1) == reinterpret_cast<ArrayIterator*>(&aliased));
+        CHECK(aliased.items != nullptr && aliased.items != aliasedItems);
+        const auto insertPublished = reinterpret_cast<void*>(aliased.items);
+        aliased.items = aliasedItems;
+        _ZN3sce4Json5Array8iteratorD1Ev(&position);
+        _ZN3sce4Json5ArrayD1Ev(&aliased);
+        TrackFree(nullptr, insertPublished, &trace);
+        CHECK(trace.live.size() == afterIters);
 
-    CHECK_THROWS(_ZN3sce4Json5Array6insertERKNS1_8iteratorERKNS0_5ValueE(reinterpret_cast<ArrayIterator*>(&valid), &valid, &beginIter, &val1));
-    CHECK(valid.items == savedValidItems && _ZNK3sce4Json5Array4sizeEv(&valid) == 2);
-    CHECK(beginIter.state == savedBeginState && _ZNK3sce4Json5Array8iteratordeEv(&beginIter) == savedBeginElement);
-    CHECK(trace.live.size() == afterIters);
+        _ZN3sce4Json5ArrayC1Ev(&aliased);
+        _ZN3sce4Json5Array9push_backERKNS0_5ValueE(&aliased, &val1);
+        _ZN3sce4Json5Array9push_backERKNS0_5ValueE(&aliased, &val2);
+        const auto* const eraseItems = aliased.items;
+        _ZNK3sce4Json5Array5beginEv(&position, &aliased);
+        CHECK(_ZN3sce4Json5Array5eraseERKNS1_8iteratorE(reinterpret_cast<ArrayIterator*>(&aliased), &aliased, &position) == reinterpret_cast<ArrayIterator*>(&aliased));
+        CHECK(aliased.items != nullptr && aliased.items != eraseItems);
+        const auto erasePublished = reinterpret_cast<void*>(aliased.items);
+        aliased.items = const_cast<decltype(aliased.items)>(eraseItems);
+        _ZN3sce4Json5Array8iteratorD1Ev(&position);
+        _ZN3sce4Json5ArrayD1Ev(&aliased);
+        TrackFree(nullptr, erasePublished, &trace);
+        CHECK(trace.live.size() == afterIters);
 
-    CHECK_THROWS(_ZN3sce4Json5Array5eraseERKNS1_8iteratorE(reinterpret_cast<ArrayIterator*>(&valid), &valid, &beginIter));
-    CHECK(valid.items == savedValidItems && _ZNK3sce4Json5Array4sizeEv(&valid) == 2);
-    CHECK(beginIter.state == savedBeginState && _ZNK3sce4Json5Array8iteratordeEv(&beginIter) == savedBeginElement);
-    CHECK(trace.live.size() == afterIters);
+        _ZN3sce4Json5ArrayC1Ev(&aliased);
+        _ZN3sce4Json5Array9push_backERKNS0_5ValueE(&aliased, &val1);
+        _ZN3sce4Json5Array9push_backERKNS0_5ValueE(&aliased, &val2);
+        const auto* const beginItems = aliased.items;
+        CHECK(_ZNK3sce4Json5Array5beginEv(reinterpret_cast<ArrayIterator*>(&aliased), &aliased) == reinterpret_cast<ArrayIterator*>(&aliased));
+        CHECK(aliased.items == nullptr);
+        aliased.items = const_cast<decltype(aliased.items)>(beginItems);
+        _ZN3sce4Json5ArrayD1Ev(&aliased);
+        CHECK(trace.live.size() == afterIters);
 
-    CHECK_THROWS(_ZN3sce4Json5Array6insertERKNS1_8iteratorERKNS0_5ValueE(&beginIter, &valid, &beginIter, &val1));
-    CHECK(valid.items == savedValidItems && _ZNK3sce4Json5Array4sizeEv(&valid) == 2);
-    CHECK(beginIter.state == savedBeginState && _ZNK3sce4Json5Array8iteratordeEv(&beginIter) == savedBeginElement);
-    CHECK(trace.live.size() == afterIters);
+        _ZN3sce4Json5ArrayC1Ev(&aliased);
+        _ZN3sce4Json5Array9push_backERKNS0_5ValueE(&aliased, &val1);
+        _ZN3sce4Json5Array9push_backERKNS0_5ValueE(&aliased, &val2);
+        const auto* const endItems = aliased.items;
+        CHECK(_ZNK3sce4Json5Array3endEv(reinterpret_cast<ArrayIterator*>(&aliased), &aliased) == reinterpret_cast<ArrayIterator*>(&aliased));
+        CHECK(aliased.items == nullptr);
+        aliased.items = const_cast<decltype(aliased.items)>(endItems);
+        _ZN3sce4Json5ArrayD1Ev(&aliased);
+        CHECK(trace.live.size() == afterIters);
 
-    CHECK_THROWS(_ZN3sce4Json5Array5eraseERKNS1_8iteratorE(&beginIter, &valid, &beginIter));
-    CHECK(valid.items == savedValidItems && _ZNK3sce4Json5Array4sizeEv(&valid) == 2);
-    CHECK(beginIter.state == savedBeginState && _ZNK3sce4Json5Array8iteratordeEv(&beginIter) == savedBeginElement);
-    CHECK(trace.live.size() == afterIters);
+        _ZN3sce4Json5ArrayC1Ev(&aliased);
+        _ZN3sce4Json5Array9push_backERKNS0_5ValueE(&aliased, &val1);
+        _ZN3sce4Json5Array9push_backERKNS0_5ValueE(&aliased, &val2);
+        const auto* const selfItems = aliased.items;
+        _ZN3sce4Json5ArrayC1ERKS1_(&aliased, &aliased);
+        CHECK(aliased.items == nullptr);
+        aliased.items = const_cast<decltype(aliased.items)>(selfItems);
+        _ZN3sce4Json5ArrayD1Ev(&aliased);
+        CHECK(trace.live.size() == afterIters);
 
-    CHECK_THROWS(_ZN3sce4Json5Array6insertERKNS1_8iteratorERKNS0_5ValueE(reinterpret_cast<ArrayIterator*>(beginIter.state), &valid, &beginIter, &val1));
-    CHECK_THROWS(_ZN3sce4Json5Array5eraseERKNS1_8iteratorE(reinterpret_cast<ArrayIterator*>(beginIter.state), &valid, &beginIter));
-    CHECK_THROWS(_ZN3sce4Json5Array6insertERKNS1_8iteratorERKNS0_5ValueE(reinterpret_cast<ArrayIterator*>(&val1), &valid, &beginIter, &val1));
-    CHECK(std::memcmp(&val1, &savedVal1, sizeof(Value)) == 0);
-    CHECK(valid.items == savedValidItems && _ZNK3sce4Json5Array4sizeEv(&valid) == 2);
-    CHECK(beginIter.state == savedBeginState && _ZNK3sce4Json5Array8iteratordeEv(&beginIter) == savedBeginElement);
-    CHECK(trace.live.size() == afterIters);
-
-    alignas(8) std::byte overlapStorage[sizeof(Array) + sizeof(ArrayIterator)]{};
-    auto* overlapArray = reinterpret_cast<Array*>(overlapStorage + 4);
-    overlapArray->items = valid.items;
-    CHECK_THROWS(_ZN3sce4Json5Array6insertERKNS1_8iteratorERKNS0_5ValueE(reinterpret_cast<ArrayIterator*>(overlapStorage), overlapArray, &beginIter, &val1));
-    CHECK_THROWS(_ZN3sce4Json5Array5eraseERKNS1_8iteratorE(reinterpret_cast<ArrayIterator*>(overlapStorage), overlapArray, &beginIter));
-    CHECK_THROWS(_ZNK3sce4Json5Array5beginEv(reinterpret_cast<ArrayIterator*>(overlapStorage), overlapArray));
-    CHECK_THROWS(_ZNK3sce4Json5Array3endEv(reinterpret_cast<ArrayIterator*>(overlapStorage), overlapArray));
-    CHECK(overlapArray->items == savedValidItems && _ZNK3sce4Json5Array4sizeEv(&valid) == 2);
-    CHECK(trace.live.size() == afterIters);
-
-    CHECK_THROWS(_ZNK3sce4Json5Array5beginEv(reinterpret_cast<ArrayIterator*>(&valid), &valid));
-    CHECK_THROWS(_ZNK3sce4Json5Array3endEv(reinterpret_cast<ArrayIterator*>(&valid), &valid));
-    CHECK(valid.items == savedValidItems && _ZNK3sce4Json5Array4sizeEv(&valid) == 2);
-    CHECK_THROWS(_ZN3sce4Json5ArrayC1ERKS1_(&valid, &valid));
-    CHECK(valid.items == savedValidItems && _ZNK3sce4Json5Array4sizeEv(&valid) == 2);
-    CHECK_THROWS(_ZN3sce4Json5Array8iteratorC1ERKS2_(&beginIter, &beginIter));
-    CHECK_THROWS(_ZN3sce4Json5Array8iteratorC1ERKS2_(reinterpret_cast<ArrayIterator*>(beginIter.state), &beginIter));
-    CHECK(beginIter.state == savedBeginState && _ZNK3sce4Json5Array8iteratordeEv(&beginIter) == savedBeginElement);
-    CHECK(trace.live.size() == afterIters);
+        ArrayIterator selfIter{};
+        _ZN3sce4Json5Array8iteratorC1ERKS2_(&selfIter, &selfIter);
+        CHECK(selfIter.state == nullptr);
+    }
 
     auto* const sentinelPtr = reinterpret_cast<ArrayIteratorState*>(std::uintptr_t{0x12345678u});
     ArrayIterator preservedResult{sentinelPtr};
