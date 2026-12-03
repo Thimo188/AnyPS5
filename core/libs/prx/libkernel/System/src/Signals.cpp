@@ -12,6 +12,7 @@
 #include "prx/libkernel/Time/include/TimedWait.hpp"
 #include "prx/libc/include/general/VabiMacros.hpp"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <climits>
@@ -462,8 +463,8 @@ bool CaughtByGuest(int guest) {
     return Disposition(guest).handler > 1;
 }
 
-bool TerminatesWithoutHandler(int guest) {
-    return guest == GuestSigalrm && Disposition(guest).handler == 0;
+bool TerminatesWithoutHandler(int guest, const GuestSigaction& action) {
+    return guest == GuestSigalrm && action.handler == 0;
 }
 
 [[noreturn]] void TerminateBySigalrm(const char* cause) {
@@ -472,13 +473,17 @@ bool TerminatesWithoutHandler(int guest) {
     std::_Exit(128 + GuestSigalrm);
 }
 
-bool Deliverable(int guest) {
-    return NativeSignal(guest) != 0 || CaughtByGuest(guest) || TerminatesWithoutHandler(guest);
+bool Deliverable(int guest, const GuestSigaction& action) {
+    return NativeSignal(guest) != 0 || action.handler > 1 || TerminatesWithoutHandler(guest, action);
 }
 
-bool TakePendingUnblocked(int* guest, QueuedSignal* taken) {
+bool Deliverable(int guest) {
+    return NativeSignal(guest) != 0 || Deliverable(guest, Disposition(guest));
+}
+
+bool TakePendingUnblocked(const std::array<bool, MaxSignal + 1>& deliverable, int* guest, QueuedSignal* taken) {
     for (int candidate = 1; candidate <= MaxSignal; ++candidate) {
-        if (SignalBlocked(candidate) || !Deliverable(candidate)) continue;
+        if (!deliverable[candidate] || SignalBlocked(candidate)) continue;
         if (!TakePendingLocked(candidate, taken)) continue;
         *guest = candidate;
         return true;
@@ -545,11 +550,18 @@ bool FillSiginfo(GuestSiginfo* info, int guest, const QueuedSignal& entry) {
 void WaitForDeliverableSignal(const GuestSignalSet* returnMask = nullptr, std::optional<GuestSignalSet>* contextMask = nullptr) {
     auto& pending = Pending();
     for (;;) {
+        std::unique_lock dispositionLock(registration);
+        std::array<bool, MaxSignal + 1> deliverable{};
+        for (int candidate = 1; candidate <= MaxSignal; ++candidate) {
+            SettleReset(candidate);
+            deliverable[candidate] = !SignalBlocked(candidate) && Deliverable(candidate, dispositions[candidate]);
+        }
         int guest = 0;
         QueuedSignal entry{};
         {
             std::unique_lock lock(pending.lock);
-            if (!TakePendingUnblocked(&guest, &entry)) {
+            dispositionLock.unlock();
+            if (!TakePendingUnblocked(deliverable, &guest, &entry)) {
                 pending.changed.Wait(lock);
                 continue;
             }
