@@ -207,6 +207,27 @@ class EnvReferenceTests(unittest.TestCase):
                           'auto d = os.getenv("APS5_PYTHON");\n', encoding="utf-8")
         self.assertEqual(set(env_reference.reads([root / "core"])), {"APS5_REAL", "APS5_PYTHON"})
 
+    def test_tool_scripts_are_read_through_environ_get(self):
+        root = self.fixture()
+        (root / "tools").mkdir()
+        source = root / "tools" / "nid_names.py"
+        source.write_text('parser.add_argument("--db", default=os.environ.get("ANYPS5_NID_DB"))\n'
+                          'other = os.environ.get(NAME)\n', encoding="utf-8")
+        found = env_reference.reads([root / "tools"])
+        self.assertEqual(found, {"ANYPS5_NID_DB": [(source.as_posix(), 1, "string", "")]})
+
+    def test_absolute_scan_roots_exclude_tool_fixtures(self):
+        root = self.fixture()
+        (root / "tools" / "tests").mkdir(parents=True)
+        (root / "tools" / "tests" / "fixture.py").write_text('os.environ.get("ANYPS5_SAMPLE")\n', encoding="utf-8")
+        source = root / "tools" / "real.py"
+        source.write_text('os.environ.get("ANYPS5_REAL")\n', encoding="utf-8")
+        for scan_root in (root, root / "tools"):
+            with self.subTest(root=scan_root):
+                found = env_reference.reads([scan_root])
+                self.assertIn("ANYPS5_REAL", found)
+                self.assertNotIn("ANYPS5_SAMPLE", found)
+
     def fixture(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
