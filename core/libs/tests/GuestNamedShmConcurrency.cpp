@@ -1,3 +1,5 @@
+#include "prx/libkernel/include/Api.hpp"
+#include "prx/libc/include/Api.hpp"
 #include "SceTypes.hpp"
 #include "nid/Sha1.hpp"
 #include "prx/libc/include/general/VabiMacros.hpp"
@@ -6,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <sys/mman.h>
@@ -14,20 +17,20 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-extern "C" {
-int APS5_VABI shm_open_nid_postfix(const char*, int, int);
-int APS5_VABI ftruncate_nid_postfix(int, std::int64_t);
-std::int64_t APS5_VABI pwrite_nid_disambig1_nid_postfix(int, const void*, std::size_t, std::int64_t);
-std::int64_t APS5_VABI fstat_nid_disambig1_nid_postfix(int, FileStat*);
-int APS5_VABI fchmod_nid_postfix(int, int);
-int APS5_VABI close_nid_postfix(int);
-int* APS5_VABI __error_nid_postfix();
-}
-
 namespace {
 using Unlink = int (*)(const char*);
 constexpr std::int64_t Page = 0x4000;
 constexpr int ReadWriteCreate = 0xa02;
+
+void RemoveHostObject(const std::string& hostName) {
+#ifdef __APPLE__
+    std::error_code error;
+    const auto directory = std::filesystem::canonical(std::filesystem::temp_directory_path(error), error);
+    ::unlink((directory.string() + hostName).c_str());
+#else
+    ::shm_unlink(hostName.c_str());
+#endif
+}
 
 struct Object {
     std::string name = "/anyps5-concurrent-" + std::to_string(getpid());
@@ -39,9 +42,9 @@ struct Object {
             hostName += hex[byte >> 4];
             hostName += hex[byte & 15];
         }
-        ::shm_unlink(hostName.c_str());
+        RemoveHostObject(hostName);
     }
-    ~Object() { ::shm_unlink(hostName.c_str()); }
+    ~Object() { RemoveHostObject(hostName); }
 };
 
 bool Race(int descriptor) {

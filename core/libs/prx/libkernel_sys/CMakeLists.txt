@@ -1,3 +1,22 @@
-add_library(${LIB_NAME} SHARED EXCLUDE_FROM_ALL Export.cpp Export.Discovery.cpp Aio.cpp)
+add_library(${LIB_NAME} SHARED EXCLUDE_FROM_ALL Export.cpp Export.Discovery.cpp Aio.cpp ThreadQueries.cpp ../libkernel/Time/TimedWait.cpp ../libkernel/SysExports.Mapper.cpp ../libkernel/SysExports.cpp)
 target_include_directories(${LIB_NAME} PRIVATE ${LIBS_INCLUDE_DIR})
+target_sources(${LIB_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/AdditionalExports.cpp)
+target_sources(${LIB_NAME} PRIVATE CfiSlowPath.cpp)
+target_sources(${LIB_NAME} PRIVATE Mqueue.cpp)
+target_sources(${LIB_NAME} PRIVATE NamedObject.cpp)
 configure_windows_unwind(${LIB_NAME})
+
+target_sources(${LIB_NAME} PRIVATE Wait.cpp Uuid.cpp Lwfs.cpp NormalizePath.cpp)
+
+if(BUILD_TESTING)
+    add_test_executable(guest_kernel_sys_pthread_attr_tests ${LIBS_INCLUDE_DIR}/tests/GuestKernelSysPthreadAttr.cpp)
+    target_include_directories(guest_kernel_sys_pthread_attr_tests PRIVATE ${LIBS_INCLUDE_DIR})
+    target_link_libraries(guest_kernel_sys_pthread_attr_tests PRIVATE libkernel_sys libkernel libc)
+    configure_windows_unwind(guest_kernel_sys_pthread_attr_tests)
+    add_test(NAME guest_kernel_sys_pthread_attr COMMAND guest_kernel_sys_pthread_attr_tests)
+    set_tests_properties(guest_kernel_sys_pthread_attr PROPERTIES TIMEOUT 15)
+    if(WIN32)
+        set_tests_properties(guest_kernel_sys_pthread_attr PROPERTIES ENVIRONMENT_MODIFICATION
+                "PATH=path_list_prepend:$<TARGET_FILE_DIR:libkernel_sys>;PATH=path_list_prepend:$<TARGET_FILE_DIR:libkernel>")
+    endif()
+endif()

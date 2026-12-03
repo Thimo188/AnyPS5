@@ -1,27 +1,8 @@
+#include "prx/libSceGnmDriverForNeoMode/include/Api.hpp"
 #include "prx/libc/include/general/VabiMacros.hpp"
 #include <cstdint>
 #include <cstdlib>
 #include <initializer_list>
-
-extern "C" {
-int APS5_VABI sceGnmInsertDingDongMarker(std::uint32_t*, std::uint32_t);
-int APS5_VABI sceGnmDrawIndexAuto(std::uint32_t*, std::uint32_t, std::uint32_t, std::uint32_t);
-int APS5_VABI sceGnmDrawIndex(std::uint32_t*, std::uint32_t, std::uint32_t, std::uint64_t, std::uint32_t, std::uint32_t);
-int APS5_VABI sceGnmDrawIndexOffset(std::uint32_t*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t);
-int APS5_VABI sceGnmDispatchDirect(std::uint32_t*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t);
-int APS5_VABI sceGnmDispatchIndirect(std::uint32_t*, std::uint32_t, std::uint32_t, std::uint32_t);
-int APS5_VABI sceGnmDispatchIndirectOnMec(std::uint32_t*, std::uint32_t, std::uint64_t, std::uint32_t);
-int APS5_VABI sceGnmDrawIndirect(std::uint32_t*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t);
-int APS5_VABI sceGnmDrawIndexIndirect(std::uint32_t*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t);
-int APS5_VABI sceGnmDrawIndirectMulti(std::uint32_t*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t);
-int APS5_VABI sceGnmDrawIndexIndirectMulti(std::uint32_t*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t);
-int APS5_VABI sceGnmDrawIndirectCountMulti(std::uint32_t*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t);
-int APS5_VABI sceGnmDrawIndexIndirectCountMulti(std::uint32_t*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t);
-int APS5_VABI sceGnmComputeWaitSemaphore(std::uint32_t*, std::uint32_t, std::uint64_t, std::uint32_t);
-int APS5_VABI sceGnmComputeWaitOnAddress(std::uint32_t*, std::uint32_t, std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t);
-int APS5_VABI sceGnmSetVgtControl(std::uint32_t*, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t);
-int APS5_VABI sceGnmResetVgtControl(std::uint32_t*, std::uint32_t);
-}
 
 namespace {
 
@@ -68,6 +49,19 @@ void CheckDirectDraws() {
     Require(sceGnmDrawIndexOffset(Fresh(), 9, 4, 12, 0x40000001u) == 0);
     RequireWords({0xc0033501u, 12, 4, 12, 0x40000000u, 0xc0021000u, 0, U, U});
     RequireRefused(sceGnmDrawIndexOffset(Fresh(), 10, 4, 12, 0));
+
+    Require(sceGnmDrawOpaqueAuto(Fresh(), 7, 0xe0000001u) == 0);
+    RequireWords({0xc0012d01u, 0x10, 0xe0000042u, 0xc0021000u, 0, U, U});
+    RequireRefused(sceGnmDrawOpaqueAuto(Fresh(), 7, 2));
+    RequireRefused(sceGnmDrawOpaqueAuto(Fresh(), 6, 0));
+
+    Require(sceGnmDrawIndexMultiInstanced(Fresh(), 13, 36, 5, 0x1234567890ull, 0xab00001200ull, 0x20000001u) == 0);
+    RequireWords({0xc0073a01u, 5, 0x1200, 0xab, 36, 0x34567890u, 0x12, 36, 0x20000080u, 0xc0021000u, 0, U, U});
+    RequireRefused(sceGnmDrawIndexMultiInstanced(Fresh(), 12, 36, 5, 0x1000, 0x1000, 0));
+    RequireRefused(sceGnmDrawIndexMultiInstanced(Fresh(), 13, 36, 5, 0x1001, 0x1000, 0));
+    RequireRefused(sceGnmDrawIndexMultiInstanced(Fresh(), 13, 36, 5, 0, 0x1000, 0));
+    RequireRefused(sceGnmDrawIndexMultiInstanced(Fresh(), 13, 36, 5, 0x1000, 0x1010, 0));
+    RequireRefused(sceGnmDrawIndexMultiInstanced(Fresh(), 13, 36, 5, 0x1000, 0, 0));
 }
 
 void CheckDispatches() {
@@ -144,6 +138,13 @@ void CheckVgtControl() {
     Require(sceGnmResetVgtControl(nullptr, 3) == -1);
 }
 
+void CheckUnwritableOutputs() {
+    auto* const unwritable = reinterpret_cast<std::uint32_t*>(0x10);
+    Require(sceGnmDrawIndexMultiInstanced(unwritable, 13, 36, 5, 0x1234567890ull, 0xab00001200ull, 0x20000001u) == -1);
+    Require(sceGnmDrawOpaqueAuto(unwritable, 7, 0xe0000001u) == -1);
+    Require(sceGnmGetCoredumpMode(unwritable) == 1);
+}
+
 } // namespace
 
 int main() {
@@ -152,4 +153,5 @@ int main() {
     CheckIndirectDraws();
     CheckComputeWaits();
     CheckVgtControl();
+    CheckUnwritableOutputs();
 }

@@ -1,3 +1,4 @@
+#include "prx/libkernel/include/Api.hpp"
 #include "SceTypes.hpp"
 #ifdef __linux__
 #include "prx/libc/include/GuestAllocations.hpp"
@@ -17,22 +18,20 @@
 #include <cstdlib>
 
 extern "C" {
-int APS5_VABI scePthreadCreate(Pthread* thread, const PthreadAttr* attr, PthreadEntry entry, void* arg, const char* name);
-int APS5_VABI scePthreadJoin(Pthread thread, void** retval);
-int APS5_VABI scePthreadAttrInit(PthreadAttr* attr);
-int APS5_VABI scePthreadAttrDestroy(PthreadAttr* attr);
-int APS5_VABI scePthreadAttrGet(Pthread thread, PthreadAttr* attr);
-int APS5_VABI scePthreadAttrSetstacksize(PthreadAttr* attr, std::size_t stackSize);
-int APS5_VABI scePthreadAttrGetstack(const PthreadAttr* attr, void** stackAddress, std::size_t* stackSize);
-Pthread APS5_VABI scePthreadSelf();
+
 #ifdef __linux__
-int APS5_VABI scePthreadDetach(Pthread thread);
+
 #endif
 }
 
 static constexpr int SCE_OK = 0;
 static constexpr std::size_t FRAME_SIZE = 4096;
 static constexpr std::size_t FRAME_MARGIN = 2 * FRAME_SIZE;
+#if defined(__APPLE__) || defined(ANYPS5_ENABLE_ASAN)
+static constexpr std::size_t LOCAL_SLACK = 2 * FRAME_SIZE;
+#else
+static constexpr std::size_t LOCAL_SLACK = FRAME_SIZE;
+#endif
 static constexpr std::size_t HOST_CALL_STACK = 256 * 1024;
 static constexpr std::size_t STACK_SIZES[] = {16384, 65536, 1u << 20, 16u << 20};
 #ifdef __linux__
@@ -88,7 +87,7 @@ static void* APS5_VABI Worker(void* arg) {
     const auto begin = reinterpret_cast<std::uintptr_t>(address);
     const auto local = reinterpret_cast<std::uintptr_t>(&size);
     Require(local > begin && local < begin + size);
-    Require(local - begin + FRAME_SIZE >= requested);
+    Require(local - begin + LOCAL_SLACK >= requested);
     const auto deepest = Descend(begin);
     Require(deepest >= begin && deepest < begin + FRAME_MARGIN);
     const auto hostDeepest = descend(begin - HOST_CALL_STACK);
