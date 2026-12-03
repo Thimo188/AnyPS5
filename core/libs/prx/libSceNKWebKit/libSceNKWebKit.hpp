@@ -142,6 +142,7 @@
 #include "prx/libSceNKWebKit/include/ScrollingConstraintsExports.hpp"
 #include "prx/libSceNKWebKit/include/WebCoreCookieExports.hpp"
 #include "prx/libSceNKWebKit/include/BmallocIsoHeapExports.hpp"
+#include "prx/libSceNKWebKit/include/ModuleConstantBodyExports.hpp"
 #include "prx/libSceNKWebKit/include/GraphemeClusterExports.hpp"
 #include "prx/libSceNKWebKit/include/YarrRegularExpressionExports.hpp"
 #include "prx/libSceNKWebKit/include/EmptyLoaderErrorExports.hpp"
