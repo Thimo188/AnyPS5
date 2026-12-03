@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include "SceTypes.hpp"
+#include "prx/libc/include/general/VabiMacros.hpp"
 
 struct UserServiceInitParam {
  std::int32_t priority;
@@ -23,6 +24,7 @@ constexpr int USER_SERVICE_THREAD_PRIORITY_MIN = 0x100;
 constexpr int USER_SERVICE_THREAD_PRIORITY_MAX = 0x2FF;
 constexpr int USER_SERVICE_ERROR_BUFFER_TOO_SHORT = -2137653238;
 constexpr int USER_SERVICE_ERROR_UNKNOWN_USER = static_cast<int>(0x80960105u);
+constexpr int USER_SERVICE_ERROR_NOT_SUPPORTED = static_cast<int>(0x80960006u);
 constexpr std::size_t USER_SERVICE_MAX_USER_NAME_LENGTH = 16;
 constexpr const char* USER_SERVICE_INITIAL_USER_NAME = "Player";
 constexpr int USER_SERVICE_MAX_USERS = 4;
@@ -31,6 +33,8 @@ constexpr const char* USER_SERVICE_USER_NAMES[USER_SERVICE_MAX_USERS] = {
 };
 
 extern "C" void UserServiceSetUserConnected_nid_postfix(int userIndex, bool connected);
+
+using UserServiceEventCallback = void (APS5_VABI *)(const SceUserServiceEvent* event, void* userData);
 
 extern "C" {
 
@@ -74,11 +78,11 @@ int APS5_VABI sceUserServiceSetJapaneseInputType(int userId, std::int32_t value)
 int APS5_VABI sceUserServiceSetGlsBroadcastersComment(int userId, const char* value);
 int APS5_VABI sceUserServiceSetGlsCameraTransparency(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceGetIsHrtfEnabled(int userId, std::int32_t* value);
-int APS5_VABI sceUserServiceGetCurrentUserGroupIndex(void);
+int APS5_VABI sceUserServiceGetCurrentUserGroupIndex(std::int32_t* index);
 int APS5_VABI sceUserServiceGetPbtcThursdayHoursEnd(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceGetPbtcFridayHoursStart(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceSetSystemLoggerHashedAccountIdTtl(int userId, std::uint64_t value);
-int APS5_VABI sceUserServiceGetRegisteredHomeUserIdList(void);
+int APS5_VABI sceUserServiceGetRegisteredHomeUserIdList(std::int32_t* userIds, std::int32_t* count);
 int APS5_VABI sceUserServiceSetVolumeForGenericUSB(int userId, std::uint16_t deviceType, std::uint16_t deviceIndex, int value);
 int APS5_VABI sceUserServiceSetControlCenterFunctionControlSettings(int userId, void* settings);
 int APS5_VABI sceUserServiceGetAudioFocus(int userId, void* audioFocus);
@@ -103,7 +107,7 @@ int APS5_VABI sceUserServiceSetNotificationSettings2(int userId, std::uint32_t v
 int APS5_VABI sceUserServiceGetPsnPasswordForDebug(int userId, char* value, std::size_t size);
 int APS5_VABI sceUserServiceGetPbtcAdditionalTime(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceSetGlsLfpsSortOrder(int userId, std::uint32_t value);
-int APS5_VABI sceUserServiceLogin(void);
+int APS5_VABI sceUserServiceLogin(int userId, std::uint64_t request);
 int APS5_VABI sceUserServiceGetNpLoginId(int userId, char* value, std::size_t size);
 int APS5_VABI sceUserServiceSetGlsBroadcastersCommentColor(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceSetParentalBrowser(int userId, std::uint32_t value);
@@ -112,7 +116,7 @@ int APS5_VABI sceUserServiceGetGlsHintFlag(int userId, std::uint32_t* value);
 int APS5_VABI sceUserServiceSetIsFakePremium(int userId, bool value);
 int APS5_VABI sceUserServiceGetAccessibilityKeyremapDataAston(int userId, void* data);
 int APS5_VABI sceUserServiceSetKeyRepeatSpeed(int userId, std::int32_t value);
-int APS5_VABI sceUserServiceSetUserGroupName(void);
+int APS5_VABI sceUserServiceSetUserGroupName(int groupIndex, const char* name);
 int APS5_VABI sceUserServiceGetParentalDvdRegion(int userId, std::uint32_t* value);
 int APS5_VABI sceUserServiceSetGlsCameraDepthLevel(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceGetParentalContentControl(int userId, std::uint32_t* value);
@@ -139,7 +143,7 @@ int APS5_VABI sceUserServiceGetEventCalendarType(int userId, std::int32_t* value
 int APS5_VABI sceUserServiceSetPbtcSaturdayHoursEnd(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceSetSystemLoggerHashedAccountIdParam(int userId, std::uint8_t* value, int size, std::uint64_t flags);
 int APS5_VABI sceUserServiceSetHearingAssistUsePreset(int userId, std::int32_t value);
-int APS5_VABI sceUserServiceGetUserGroupName(void);
+int APS5_VABI sceUserServiceGetUserGroupName(int groupIndex, char* name, std::size_t size);
 int APS5_VABI sceUserServiceSetAutoLoginEnabled(int userId, bool value);
 int APS5_VABI sceUserServiceGetIPDLeft(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceSetHintShowFlag(int userId, std::uint32_t value);
@@ -179,11 +183,11 @@ int APS5_VABI sceUserServiceSetHmd2Vibration(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceGetGlsLiveQuality2(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceSetIsQuickSignup(int userId, bool value);
 int APS5_VABI sceUserServiceSetNotificationSettings_2(int userId, std::uint32_t value);
-int APS5_VABI sceUserServiceGetHomeDirectory(void);
+int APS5_VABI sceUserServiceGetHomeDirectory(std::uint32_t userId, char* path, std::size_t size);
 int APS5_VABI sceUserServiceSetPbtcSundayDuration(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceSetIPDLeft(int userId, std::int32_t value);
-int APS5_VABI sceUserServiceGetKratosPrimaryUser(void);
-int APS5_VABI sceUserServiceLogout(void);
+int APS5_VABI sceUserServiceGetKratosPrimaryUser(int* userId);
+int APS5_VABI sceUserServiceLogout(int userId, int request);
 int APS5_VABI sceUserServiceSetNpDateOfBirth(int userId, const char* value);
 int APS5_VABI sceUserServiceSetPbtcWednesdayHoursStart(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceGetSparkEqParam(int userId, std::uint32_t* parameters);
@@ -269,17 +273,17 @@ int APS5_VABI sceUserServiceGetGlsIsRecievedMessageHidden(int userId, bool* valu
 int APS5_VABI sceUserServiceSetVoiceAgentSessionTimeout(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceSetGlsLanguageFilter(int userId, std::uint32_t value);
 int APS5_VABI sceUserServiceGetHmd2Vibration(int userId, std::int32_t* value);
-int APS5_VABI sceUserServiceIsLoggedIn(void);
+int APS5_VABI sceUserServiceIsLoggedIn(int userId);
 int APS5_VABI sceUserServiceGetPbtcMondayHoursStart(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceSetAppSortOrder(int userId, std::uint32_t value);
 int APS5_VABI sceUserServiceSetMouseHandType(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceGetIsQuickSignup(int userId, bool* value);
-int APS5_VABI sceUserServiceIsKratosPrimaryUser(void);
+bool APS5_VABI sceUserServiceIsKratosPrimaryUser(int userId);
 int APS5_VABI sceUserServiceSetVoiceAgentEnableWup(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceGetGlsCameraDepthLevel(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceGetHmuBrightness(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceSetGlsHintFlag(int userId, std::uint32_t value);
-int APS5_VABI sceUserServiceIsLoggedInWithoutLock(void);
+int APS5_VABI sceUserServiceIsLoggedInWithoutLock(int userId);
 int APS5_VABI sceUserServiceSetShareStatus3(int userId, std::uint32_t value);
 int APS5_VABI sceUserServiceGetGlsTtsVolume(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceGetMicLevel(void* level, void* settings);
@@ -380,11 +384,11 @@ int APS5_VABI sceUserServiceSetGlsIsCameraHidden(int userId, bool value);
 int APS5_VABI sceUserServiceSetUserStatus(int userId, std::uint32_t value);
 int APS5_VABI sceUserServiceGetEventFilterTeamEvent(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceSetPsCloudFeedbackTime(int userId, std::int32_t value);
-int APS5_VABI sceUserServiceSetUserGroupIndex(void);
+int APS5_VABI sceUserServiceSetUserGroupIndex(int index);
 int APS5_VABI sceUserServiceSetPartyMuteListA(int userId, void* value);
 int APS5_VABI sceUserServiceSetNpLanguageCode2(int userId, const char* value);
 int APS5_VABI sceUserServiceSetShareStatus2(int userId, std::uint32_t value);
-int APS5_VABI sceUserServiceSetForegroundUser(void);
+int APS5_VABI sceUserServiceSetForegroundUser(int userId);
 int APS5_VABI sceUserServiceSetGlsAccessTokenTwitch(int userId, const char* value);
 int APS5_VABI sceUserServiceGetNpOfflineAccountAdult(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceSetGamePresets(int userId, void* presets);
@@ -406,14 +410,14 @@ int APS5_VABI sceUserServiceSetGlsCameraEdgeLevel(int userId, std::int32_t value
 int APS5_VABI sceUserServiceGetPartyChatTranscriptionLanguageType(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceSetVoiceAgentTtsVolume(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceGetPbtcTuesdayDuration(int userId, std::int32_t* value);
-int APS5_VABI sceUserServiceGetUserWithHearingAssist(void);
+int APS5_VABI sceUserServiceGetUserWithHearingAssist(std::int32_t* userId);
 int APS5_VABI sceUserServiceGetNpOnlineId(int userId, char* value, std::size_t size);
 int APS5_VABI sceUserServiceGetHintShowFlag3(int userId, std::uint32_t* value);
 int APS5_VABI sceUserServiceSetNotificationSettings_3(int userId, std::uint32_t value);
 int APS5_VABI sceUserServiceSetGlsIsFacebookEnabled(int userId, bool value);
 int APS5_VABI sceUserServiceSetNpEnv(int userId, const char* value);
 int APS5_VABI sceUserServiceSetGlsCameraBrightness(int userId, std::int32_t value);
-int APS5_VABI sceUserServiceDestroyUser(void);
+int APS5_VABI sceUserServiceDestroyUser(int userId);
 int APS5_VABI sceUserServiceSetTopMenuNotificationFlag(int userId, std::uint32_t value);
 int APS5_VABI sceUserServiceGetCreatedVersion(int userId, std::uint32_t* value);
 int APS5_VABI sceUserServiceGetGlsCameraChromaKeyLevel(int userId, std::int32_t* value);
@@ -422,7 +426,7 @@ int APS5_VABI sceUserServiceGetShareStatus3(int userId, std::uint32_t* value);
 int APS5_VABI sceUserServiceSetControlCenterStatus(int userId, std::uint32_t value);
 int APS5_VABI sceUserServiceSetMicLevel(void* level, void* settings);
 int APS5_VABI sceUserServiceGetTeamShowAboutTeam(int userId, std::int32_t* value);
-int APS5_VABI sceUserServiceGetEventVsh(void);
+int APS5_VABI sceUserServiceGetEventVsh(SceUserServiceEvent* event);
 int APS5_VABI sceUserServiceGetA11yControllerBName(int userId, void* name);
 int APS5_VABI sceUserServiceSetNpAge(int userId, std::uint32_t value);
 int APS5_VABI sceUserServiceGetPlayingBigAppTitleId(void);
@@ -434,11 +438,11 @@ int APS5_VABI sceUserServiceSetEventSortTitle(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceSetNpOnlineId(int userId, const char* value);
 int APS5_VABI sceUserServiceSetA11yControllerBName(int userId, void* name);
 int APS5_VABI sceUserServiceGetSaveDataAutoSync(int userId, std::int32_t* value);
-int APS5_VABI sceUserServiceGetDefaultNewUserGroupName(void);
+int APS5_VABI sceUserServiceGetDefaultNewUserGroupName(char* name, std::size_t size);
 int APS5_VABI sceUserServiceGetHmd2Brightness(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceGetHoldAudioOutDevice(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceSetVibrationStrength(int userId, std::int32_t value);
-int APS5_VABI sceUserServiceUnregisterEventCallback(void);
+int APS5_VABI sceUserServiceUnregisterEventCallback(UserServiceEventCallback callback, void* userData);
 int APS5_VABI sceUserServiceGetTopMenuNotificationFlag(int userId, std::uint32_t* value);
 int APS5_VABI sceUserServiceGetPbtcSundayDuration(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceSetHearingAssistAudiogramData(int userId, void* value);
@@ -457,7 +461,7 @@ int APS5_VABI sceUserServiceSetGlsCameraEliminationLevel(int userId, std::int32_
 int APS5_VABI sceUserServiceGetVibrationStrength(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceGetNpAccountUpgradeFlag(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceGetDeletedUserInfo(void);
-int APS5_VABI sceUserServiceGetSecureHomeDirectory(void);
+int APS5_VABI sceUserServiceGetSecureHomeDirectory(std::uint32_t userId, char* path, std::size_t size);
 int APS5_VABI sceUserServiceGetHearingAssistAdjustmentLevelRight(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceGetPlatformPrivacyWs1Internal(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceGetGlsIsRecDisabled(int userId, bool* value);
@@ -500,7 +504,7 @@ int APS5_VABI sceUserServiceSetGlsLiveQuality2(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceGetHmd2GazeActivate(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceSetGlsCameraPosition(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceSetGlsMessageFilterLevel(int userId, std::int32_t value);
-int APS5_VABI sceUserServiceGetUserGroupNameList(void);
+int APS5_VABI sceUserServiceGetUserGroupNameList(int groupIndex, char* nameList, std::size_t size, std::int32_t* count);
 int APS5_VABI sceUserServiceSetVoiceAgentEnableFeedback(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceGetGazeActivate(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceGetGlsIsTwitterEnabled(int userId, bool* value);
@@ -513,7 +517,7 @@ int APS5_VABI sceUserServiceGetHmd2PlayAreaShape(int userId, std::int32_t* value
 int APS5_VABI sceUserServiceSetUserName(void);
 int APS5_VABI sceUserServiceGetA11yControllerADeviceUniqueIds(int userId, char* value, std::size_t size);
 int APS5_VABI sceUserServiceGetGlsFloatingMessage(int userId, std::int32_t* value);
-int APS5_VABI sceUserServiceInitializeForShellCore(void);
+int APS5_VABI sceUserServiceInitializeForShellCore(void* callbacks);
 int APS5_VABI sceUserServiceGetGlsBcTags(int userId, std::uint32_t* value);
 int APS5_VABI sceUserServiceGetPbtcMode(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceSetImeInputType(int userId, std::uint64_t language, std::int32_t value);
@@ -546,7 +550,7 @@ int APS5_VABI sceUserServiceSetImeInputSettings(int userId, std::uint64_t langua
 int APS5_VABI sceUserServiceSetProControllerUniqueId1(int userId, void* value);
 int APS5_VABI sceUserServiceGetPbtcPlayTimeLastUpdated(int userId, std::uint64_t* value);
 int APS5_VABI sceUserServiceSetHmuBrightness(int userId, std::int32_t value);
-int APS5_VABI sceUserServiceRegisterEventCallback(void);
+int APS5_VABI sceUserServiceRegisterEventCallback(UserServiceEventCallback callback, void* userData);
 int APS5_VABI sceUserServiceGetParentalMorpheus(int userId, std::uint32_t* value);
 int APS5_VABI sceUserServiceSetPbtcTuesdayDuration(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceGetGlsOverlayPosition(int userId, std::int32_t* value);
@@ -571,11 +575,12 @@ int APS5_VABI sceUserServiceSetPbtcThursdayHoursStart(int userId, std::int32_t v
 int APS5_VABI sceUserServiceSetIsHrtfEnabled(int userId, std::int32_t value);
 int APS5_VABI sceUserServiceGetParentalGameAgeLevel(int userId, std::uint32_t* value);
 int APS5_VABI sceUserServiceSetNotificationBehavior(int userId, std::uint32_t value);
-int APS5_VABI sceUserServiceGetUserGroupNum(void);
+int APS5_VABI sceUserServiceGetUserGroupNum(std::int32_t* count);
 int APS5_VABI sceUserServiceSetPartySettingFlags(int userId, std::uint32_t value);
 int APS5_VABI sceUserServiceGetGlsCameraEffect(int userId, std::uint32_t* value);
 int APS5_VABI sceUserServiceGetPbtcSundayHoursEnd(int userId, std::int32_t* value);
 int APS5_VABI sceUserServiceGetIsSpartacusEnabled(std::int32_t userId, bool* enabled);
+int APS5_VABI libSceUserServiceUnknown_ErTMkmSho4E_nid_no_patch(std::uint32_t userId, char* path, std::size_t size);
 }
 
 #endif
