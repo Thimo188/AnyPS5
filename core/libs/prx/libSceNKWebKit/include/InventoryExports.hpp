@@ -990,7 +990,6 @@ int APS5_VABI _ZN3WTF13MetaAllocatorC2ERNS_4LockEmm();
 int APS5_VABI _ZN3WTF13MetaAllocatorD0Ev();
 int APS5_VABI _ZN3WTF13MetaAllocatorD2Ev();
 int APS5_VABI _ZN3WTF13dumpCharacterERNS_11PrintStreamEc();
-int APS5_VABI _ZN3WTF13printInternalERNS_11PrintStreamEN3JSC14TypedArrayModeE();
 int APS5_VABI _ZN3WTF13printInternalERNS_11PrintStreamENS_10RawPointerE();
 int APS5_VABI _ZN3WTF13printInternalERNS_11PrintStreamENS_9ClockTypeE();
 int APS5_VABI _ZN3WTF13printInternalERNS_11PrintStreamEPKc();
