@@ -716,9 +716,6 @@ void APS5_VABI _ZN7WebCore20LowPowerModeNotifierC2EON3WTF8FunctionIFvbEEE() {
 void APS5_VABI _ZN7WebCore21JSCSSStyleDeclaration14finishCreationERN3JSC2VME() {
 }
 
-void APS5_VABI _ZN7WebCore21NetworkStorageSession16flushCookieStoreEv() {
-}
-
 void APS5_VABI _ZN7WebCore21NetworkStorageSession29deleteAllCookiesModifiedSinceEN3WTF8WallTimeE() {
 }
 
