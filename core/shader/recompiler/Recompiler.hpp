@@ -20,6 +20,7 @@
 #include <stdexcept>
 #include <functional>
 #include <utility>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -1010,6 +1011,7 @@ struct RecompileResult : CompiledShaderArtifact, ShaderInvocation {
     bool cacheHit = false;
     std::uint32_t workgroupMemoryDwords = 0;
     std::vector<std::uint32_t> shaderDataUserWords;
+    std::shared_ptr<const std::vector<PipelineSpecializationConstant>> preparedConstants;
     [[nodiscard]] std::uint64_t PipelineVariantId() const { return specializationId != 0 ? specializationId : variantId; }
     [[nodiscard]] PipelineIdentity Identity() const {
         const auto hash = spirv.ContentHash();
@@ -1054,6 +1056,7 @@ struct MeshOutputBudget {
 [[nodiscard]] MeshOutputBudget MeshBarycentricOutputBudget(const MeshConfiguration& mesh, const MeshTargetLimits& limits, const MeshOutputUse& use);
 
 [[nodiscard]] RecompileResult Recompile(const RecompileRequest& request);
+[[nodiscard]] std::string SpecializationConstantName(std::uint32_t id);
 
 struct ResourceCapture;
 [[nodiscard]] std::shared_ptr<const RecompileResult> Recompile(const RecompileRequest& request, const ResourceCapture& capture, bool* memoHit = nullptr);
