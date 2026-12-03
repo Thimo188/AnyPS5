@@ -1,0 +1,5 @@
+# libc
+
+## change [codecvt<wchar_t,char,_Mbstatet> vtable]
+
+- [codecvt<wchar_t,char,_Mbstatet> vtable](../../../core/libs/prx/libc/src/LocaleSupport.cpp) (libc, NID `H-TDszhsYuY`) is thirteen `uintptr_t` slots matching `st_size` 104 on title `libc.prx` from PPSA26344 and `libSceLibcInternal.sprx` (offset-to-top, typeinfo, two destructors, `_Incref`/`_Decref`, seven conversion virtuals). Slots 2 through 11 are wired: `always_noconv` false, `max_length` 6, `encoding` 0, `in`/`out` convert one-to-three-byte UTF-8 through guest `mbrtowc`/`wcrtomb`, and `unshift` clears the state. The `length` slot throws: no console disassembly established the module's return value or state effect, where standard `do_length` consumes input bytes. The layout and the `in`/`out` delegation to `_Mbtowcx`/`_Wctombx` come from PPSA03446's `libc.prx`, which rejects four-byte UTF-8 leads; those helpers now use the guest UTF-8 code instead of the host C locale. Offset-to-top and typeinfo remain zero, unlike the console's relocated entries.
