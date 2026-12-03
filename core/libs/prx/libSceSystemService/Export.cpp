@@ -259,7 +259,7 @@ bool ReadTitleId(const char* titleId, std::string* value) {
 int RunningAppId(const std::string& caller, const char* titleId) {
     std::string localTitle;
     if (!ReadTitleId(titleId, &localTitle)) return SYSTEM_SERVICE_INVALID_TITLE_APP_ID;
-    if (RunningTitleId() != localTitle) NotImplemented_nid_no_patch((caller + ": title other than the running title").c_str());
+    if (RunningTitleId() != localTitle) throw std::runtime_error(caller + ": title other than the running title");
     return SYSTEM_SERVICE_RUNNING_APP_ID;
 }
 
