@@ -577,6 +577,7 @@ struct ColumnRecords {
     std::vector<DescriptorValue> distinct;
     std::vector<std::pair<std::uint64_t, std::uint64_t>> readRanges;
     ColumnContents contents;
+    std::vector<std::uint64_t> addresses;
 };
 
 struct TableTrace {
@@ -1126,6 +1127,7 @@ private:
         }
         auto& records = columns[source];
         const auto& column = *plan.descriptorSources.at(source).tableColumn;
+        if (column.dynamic) return records;
         const auto previousIndirectDwords = indirectDwords;
         indirectDwords = column.indirect ? column.dwordCount : 0u;
         indirectDword = 0u;
@@ -1218,6 +1220,7 @@ private:
             std::size_t slotCount = 16u;
             while (slotCount < static_cast<std::size_t>(records.keys) * 2u) slotCount *= 2u;
             pointerSlots.assign(slotCount, {0u, NoRecord});
+            records.addresses.assign(records.keys, 0u);
             for (std::uint32_t record = 0; record < records.keys; record++) {
                 if (records.states[record] != RecordState::Read) continue;
                 const auto offset = column.addend + record * column.stride;
@@ -1296,6 +1299,7 @@ private:
                 }
                 if (records.states[record] != RecordState::Read) continue;
                 records.words[record] = WordsIndex(records, value);
+                records.addresses[record] = first;
                 tables.ranges.emplace_back(first, past - first);
                 if (column.buffer) records.readRanges.emplace_back(first, past - first);
             }
@@ -1568,6 +1572,7 @@ private:
         out.codes = records.contents.codes;
         out.words = records.contents.words;
         out.readRanges = records.contents.readRanges;
+        out.addresses = records.addresses;
         auto& counters = tableCounters();
         if (records.fault != 0u) counters.poison[records.fault & ~ImageTableAbi::PoisonFlag].fetch_add(1, std::memory_order_relaxed);
         if (records.contents.unmapped != 0u) counters.poison[static_cast<std::size_t>(PoisonReason::Unmapped)].fetch_add(records.contents.unmapped, std::memory_order_relaxed);
@@ -1623,6 +1628,12 @@ private:
         auto& out = tables.tables.at(table);
         out = CopyRecords(records);
         out.pointerKeyed = column.pointerKeyed;
+        out.pointer = column.address;
+        out.indirect = column.indirect;
+        out.addend = column.addend;
+        out.stride = column.stride;
+        out.offset = column.offset;
+        out.dwords = column.dwordCount;
         for (std::uint32_t resource = 0; resource < plan.info.images.size(); ++resource) {
             const auto& image = plan.info.images[resource];
             if (image.table != table || !registeredSampledArrayCandidate(image) || runtime.normalizeImageView == nullptr) continue;
@@ -2414,6 +2425,283 @@ std::shared_ptr<const ResolvedImageTables> ResourceMaterializer::ResolveImageTab
     }
     memo.entries.resize(kept);
     return resolved;
+}
+
+namespace {
+
+ImageResource bindlessInterfaceImage(const ImageResource& image) {
+    auto normalized = image;
+    normalized.source = 0u;
+    normalized.firstUsePc = 0u;
+    if (normalized.table != NoTable) normalized.table = 0u;
+    return normalized;
+}
+
+struct AnyInterfaceField {
+    template<typename TField>
+    operator TField() const;
+};
+
+template<typename TStruct, std::size_t... Index>
+constexpr bool interfaceBracedWith(std::index_sequence<Index...>) {
+    return requires { TStruct{(static_cast<void>(Index), AnyInterfaceField{})...}; };
+}
+
+template<typename TStruct, std::size_t Count = 0>
+constexpr std::size_t interfaceFieldCount() {
+    if constexpr (interfaceBracedWith<TStruct>(std::make_index_sequence<Count + 1>{})) {
+        return interfaceFieldCount<TStruct, Count + 1>();
+    } else {
+        return Count;
+    }
+}
+
+static_assert(interfaceFieldCount<ImageResource>() == 53, "ImageResource changed: mix the new field into the bindless interface id");
+static_assert(interfaceFieldCount<ImageOverwrite>() == 4, "ImageOverwrite changed: mix the new field into the bindless interface id");
+static_assert(interfaceFieldCount<ImageOverwriteAxis>() == 6, "ImageOverwriteAxis changed: mix the new field into the bindless interface id");
+static_assert(interfaceFieldCount<ImageOverwriteRange>() == 5, "ImageOverwriteRange changed: mix the new field into the bindless interface id");
+
+std::uint64_t mixBindlessInterface(std::uint64_t hash, const ImageResource& image) {
+    const auto mix = [&](auto value) {
+        hash ^= static_cast<std::uint64_t>(value);
+        hash *= 0x100000001b3ull;
+    };
+    mix(image.source);
+    mix(image.firstUsePc);
+    mix(image.resourceClass);
+    mix(image.numericClass);
+    mix(image.dimension);
+    mix(image.mipMode);
+    mix(image.mipCount);
+    mix(image.conversionFormat);
+    mix(image.shaderSwizzle);
+    mix(image.read);
+    mix(image.written);
+    mix(image.atomic);
+    mix(image.atomic64);
+    mix(image.depthCompare);
+    mix(image.cube);
+    mix(image.r128);
+    mix(image.srgbDecode);
+    mix(image.srgbDecodeCompatible);
+    mix(image.srgbDecodeFormats);
+    mix(image.depthBits);
+    mix(image.depthUnorm16);
+    mix(image.packed);
+    mix(image.fmaskCompatible);
+    mix(image.depthBitsCompatible);
+    mix(image.constantSwizzle);
+    mix(image.constantSwizzleCompatible);
+    mix(image.cubeFaceCompatible);
+    mix(image.flatVolumeCompatible);
+    mix(image.singleMipPlaneBiasCompatible);
+    mix(image.volumeArraySampleCompatible);
+    mix(image.adjustedSample);
+    mix(image.flatLineCompatible);
+    mix(image.flatVolumeLineCompatible);
+    mix(image.dimensionQueryOnly);
+    mix(image.sampledOnly);
+    mix(image.foldTexelOffsetsOnly);
+    mix(image.convertedSamples);
+    mix(image.remappedDepth1D);
+    mix(image.gathered);
+    mix(image.layerRowsCompatible);
+    mix(image.layerRows);
+    mix(image.maxArrayLayers);
+    mix(image.optionalDescriptor);
+    mix(image.volumeGather);
+    mix(image.byElements);
+    mix(image.byComponents);
+    mix(image.packedFormat);
+    mix(image.emulatedCompare);
+    mix(image.table);
+    mix(image.tableOperation);
+    mix(image.nestedTable);
+    mix(image.targetMerge);
+    mix(image.overwrite.proved);
+    mix(image.overwrite.fullGroups);
+    for (const auto& axis : image.overwrite.axes) {
+        mix(axis.groupAxis);
+        mix(axis.tile);
+        mix(axis.offsetRegister);
+        mix(axis.boundRegister);
+        mix(axis.boundImmediate);
+        mix(axis.maxLane);
+    }
+    for (const auto& range : image.overwrite.ranges) {
+        mix(range.groupAxis);
+        mix(range.scale);
+        mix(static_cast<std::uint32_t>(range.minLane));
+        mix(static_cast<std::uint32_t>(range.maxLane));
+        mix(range.bits);
+    }
+    return hash;
+}
+
+struct BindlessInterfaceRegistry {
+    std::mutex mutex;
+    std::unordered_map<std::uint64_t, std::shared_ptr<const BindlessInterface>> interfaces;
+};
+
+BindlessInterfaceRegistry& bindlessInterfaces() {
+    static BindlessInterfaceRegistry registry;
+    return registry;
+}
+
+}
+
+bool ResourceMaterializer::BindlessCandidate(const ImageResource& image, IrShaderStage stage) {
+    if (stage == IrShaderStage::Unknown || stage == IrShaderStage::Fetch || stage == IrShaderStage::Mesh) return false;
+    return image.table != NoTable && !image.nestedTable && !image.packed && image.byElements == 0u && image.resourceClass == ImageResourceClass::Sampled && image.tableOperation == TableOperation::Supported;
+}
+
+bool ResourceMaterializer::BindlessImage(const ShaderInfo& info, IrShaderStage stage, std::uint32_t resource) {
+    return resource < info.images.size() && resource < info.runtimeImageModes.size() && BindlessCandidate(info.images[resource], stage) && !info.runtimeImageModes[resource].empty() && !PairedWithNestedSampler(info, resource);
+}
+
+bool ResourceMaterializer::PairedWithNestedSampler(const ShaderInfo& info, std::uint32_t image) {
+    return std::ranges::any_of(info.sampledPairs, [&](const SampledResourcePair& pair) { return pair.image == image && pair.sampler < info.samplers.size() && info.samplers[pair.sampler].nestedTable; });
+}
+
+bool ResourceMaterializer::UsesBindlessImages(const ShaderInfo& info, IrShaderStage stage) {
+    for (std::uint32_t resource = 0; resource < info.images.size(); ++resource) {
+        if (BindlessImage(info, stage, resource)) return true;
+    }
+    return false;
+}
+
+bool ResourceMaterializer::RequiresPointSampler(const ImageResource& mode) {
+    return requiresPointSampler(mode);
+}
+
+std::uint64_t ResourceMaterializer::BindlessInterfaceId(const ImageResource& image, std::span<const ImageResource> modes) {
+    auto hash = mixBindlessInterface(0xcbf29ce484222325ull, bindlessInterfaceImage(image));
+    hash = (hash ^ modes.size()) * 0x100000001b3ull;
+    for (const auto& mode : modes) hash = mixBindlessInterface(hash, bindlessInterfaceImage(mode));
+    return hash;
+}
+
+std::uint64_t ResourceMaterializer::RegisterBindlessInterface(const ImageResource& source, std::span<const ImageResource> modes) {
+    const auto image = bindlessInterfaceImage(source);
+    const auto id = BindlessInterfaceId(image, modes);
+    const auto same = [&](const BindlessInterface& entry) {
+        if (entry.image != image || entry.modes.size() != modes.size()) return false;
+        for (std::size_t index = 0; index < modes.size(); ++index) {
+            if (entry.modes[index] != bindlessInterfaceImage(modes[index])) return false;
+        }
+        return true;
+    };
+    auto& registry = bindlessInterfaces();
+    std::lock_guard lock(registry.mutex);
+    if (const auto found = registry.interfaces.find(id); found != registry.interfaces.end()) {
+        if (!same(*found->second)) throw std::runtime_error("bindless images: two image interfaces share the id 0x" + hexText(id));
+        return id;
+    }
+    auto entry = std::make_shared<BindlessInterface>();
+    entry->id = id;
+    entry->image = image;
+    for (const auto& mode : modes) entry->modes.push_back(bindlessInterfaceImage(mode));
+    registry.interfaces.emplace(id, std::move(entry));
+    return id;
+}
+
+void ResourceMaterializer::RegisterBindlessInterfaces(const ShaderInfo& info, IrShaderStage stage) {
+    for (std::uint32_t resource = 0; resource < info.images.size(); ++resource) {
+        if (BindlessImage(info, stage, resource)) static_cast<void>(RegisterBindlessInterface(info.images[resource], info.runtimeImageModes[resource]));
+    }
+}
+
+std::shared_ptr<const BindlessInterface> ResourceMaterializer::FindBindlessInterface(std::uint64_t id) {
+    auto& registry = bindlessInterfaces();
+    std::lock_guard lock(registry.mutex);
+    const auto found = registry.interfaces.find(id);
+    return found != registry.interfaces.end() ? found->second : nullptr;
+}
+
+std::vector<BindlessImageAbi::TableRegistration> ResourceMaterializer::BindlessTables(const ShaderInfo& info, IrShaderStage stage, const ResourceSnapshot& snapshot) {
+    namespace Abi = ImageTableAbi;
+    namespace Bindless = BindlessImageAbi;
+    constexpr std::uint32_t DescriptorBytes = Bindless::Table::DescriptorWords * 4u;
+    const auto& columns = snapshot.tables.tables;
+    const auto readable = [&](const ImageTableColumnSnapshot& column, std::uint32_t key, std::uint32_t dwords) -> const DescriptorValue* {
+        const auto code = column.codes[key];
+        if ((code & Abi::PoisonFlag) != 0u || code >= column.words.size()) return nullptr;
+        const auto& value = column.words[code];
+        const auto mask = static_cast<std::uint8_t>((1u << dwords) - 1u);
+        return (value.availableDwordMask & mask) == mask ? &value : nullptr;
+    };
+    const auto address = [](const ImageTableColumnSnapshot& column, std::uint32_t key) -> std::optional<std::uint64_t> {
+        if (column.indirect) return key < column.addresses.size() && column.addresses[key] != 0u ? std::optional<std::uint64_t>(column.addresses[key]) : std::nullopt;
+        const std::uint32_t offset = column.addend + key * column.stride;
+        if (column.pointer) {
+            const auto found = Abi::ScalarAddressDword(column.base, offset, column.offset);
+            return found.has_value() && (*found & 3u) == 0u ? found : std::nullopt;
+        }
+        const auto dword = Abi::ScalarBufferDword(offset, column.offset, column.size);
+        return dword.has_value() ? std::optional<std::uint64_t>(column.base + *dword) : std::nullopt;
+    };
+    std::map<std::uint32_t, std::set<Bindless::TableUse>> uses;
+    for (std::uint32_t resource = 0; resource < info.images.size(); ++resource) {
+        if (!BindlessImage(info, stage, resource)) continue;
+        const auto& image = info.images[resource];
+        if (image.table >= columns.size() || columns[image.table].fault != 0u) continue;
+        const auto id = BindlessInterfaceId(image, info.runtimeImageModes[resource]);
+        auto& tableUses = uses[image.table];
+        for (const auto& pair : info.sampledPairs) {
+            if (pair.image != resource) continue;
+            const auto& sampler = info.samplers.at(pair.sampler);
+            if (sampler.table == NoTable) {
+                Bindless::TableUse use{id, Bindless::DirectSamplerClass, {}};
+                std::copy_n(snapshot.samplers.at(pair.sampler).dwords.begin(), use.sampler.size(), use.sampler.begin());
+                tableUses.insert(use);
+                continue;
+            }
+            if (sampler.table >= columns.size() || columns[sampler.table].fault != 0u) continue;
+            const auto& samplerColumn = columns[sampler.table];
+            for (std::uint32_t key = 0; key < samplerColumn.codes.size(); ++key) {
+                const auto* words = readable(samplerColumn, key, Bindless::Table::SamplerWords);
+                if (words == nullptr) continue;
+                Bindless::TableUse use{id, Bindless::TableSamplerClass, {}};
+                std::copy_n(words->dwords.begin(), use.sampler.size(), use.sampler.begin());
+                tableUses.insert(use);
+            }
+        }
+        tableUses.insert(Bindless::TableUse{id, Bindless::NoSamplerClass, {}});
+    }
+    std::map<std::tuple<std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t>, std::set<Bindless::TableUse>> runs;
+    for (const auto& [table, tableUses] : uses) {
+        if (tableUses.empty()) continue;
+        const auto& column = columns[table];
+        const auto dwords = column.dwords;
+        if (dwords == 0u || dwords > Bindless::Table::DescriptorWords) continue;
+        const bool linear = !column.indirect && column.stride >= dwords * 4u && column.stride % 4u == 0u;
+        const auto stride = linear ? column.stride : DescriptorBytes;
+        std::uint64_t first = 0;
+        std::uint32_t count = 0;
+        const auto flush = [&] {
+            if (count != 0u) runs[{first, count, stride, dwords}].insert(tableUses.begin(), tableUses.end());
+            count = 0;
+        };
+        for (std::uint32_t key = 0; key < column.codes.size(); ++key) {
+            const auto at = readable(column, key, dwords) != nullptr ? address(column, key) : std::nullopt;
+            if (!at.has_value()) {
+                flush();
+                continue;
+            }
+            if (count != 0u && *at == first + static_cast<std::uint64_t>(count) * stride) {
+                ++count;
+                continue;
+            }
+            flush();
+            first = *at;
+            count = 1;
+        }
+        flush();
+    }
+    std::vector<Bindless::TableRegistration> out;
+    out.reserve(runs.size());
+    for (const auto& [run, runUses] : runs) out.push_back({std::get<0>(run), std::get<1>(run), std::get<2>(run), std::vector<Bindless::TableUse>(runUses.begin(), runUses.end()), std::get<3>(run)});
+    return out;
 }
 
 std::vector<ImageResource> ResourceMaterializer::RuntimeImageModes(const ImageResource& image) {
