@@ -22,6 +22,7 @@
 #include "prx/libSceNKWebKit/include/CustomHeaderFieldsExports.hpp"
 #include "prx/libSceNKWebKit/include/DisplayListNativeImageExports.hpp"
 #include "prx/libSceNKWebKit/include/DOMRectListExports.hpp"
+#include "prx/libSceNKWebKit/include/DisplayListSetStateExports.hpp"
 #include "prx/libSceNKWebKit/include/DragImageExports.hpp"
 #include "prx/libSceNKWebKit/include/GLContextExtensionsExports.hpp"
 #include "prx/libSceNKWebKit/include/FormDataExports.hpp"
