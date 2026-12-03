@@ -4,31 +4,49 @@
     {
       "name": "configure_seed",
       "script": "test_configure_seed.py",
-      "arguments": ["ConfigureSeedTests"],
+      "arguments": [
+        "ConfigureSeedTests"
+      ],
       "timeout": 30
     },
     {
       "name": "configure_seed_paths",
       "script": "test_configure_seed.py",
-      "arguments": ["ConfigureSeedPathTests"],
+      "arguments": [
+        "ConfigureSeedPathTests"
+      ],
       "timeout": 20
+    },
+    {
+      "name": "configure_seed_check_name_round_trips",
+      "script": "test_configure_seed.py",
+      "arguments": [
+        "ConfigureSeedCheckNameRoundTripTests"
+      ],
+      "timeout": 30
     },
     {
       "name": "configure_seed_round_trips",
       "script": "test_configure_seed.py",
-      "arguments": ["ConfigureSeedRoundTripTests"],
+      "arguments": [
+        "ConfigureSeedRoundTripTests"
+      ],
       "timeout": 30
     },
     {
       "name": "configure_seed_stdout",
       "script": "test_configure_seed.py",
-      "arguments": ["ConfigureSeedStdoutTests"],
+      "arguments": [
+        "ConfigureSeedStdoutTests"
+      ],
       "timeout": 20
     },
     {
       "name": "configure_seed_parsing",
       "script": "test_configure_seed.py",
-      "arguments": ["ChecksParsingTests"],
+      "arguments": [
+        "ChecksParsingTests"
+      ],
       "timeout": 20
     }
   ]
