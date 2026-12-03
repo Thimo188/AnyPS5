@@ -378,7 +378,7 @@ int64_t APS5_VABI sceKernelLwfsWrite(int32_t fd, const void* data, std::size_t s
 int APS5_VABI sceKernelMapSanitizerShadowMemory(void);
 int APS5_VABI sceKernelMapTraceMemory(void);
 int APS5_VABI sceKernelMemoryPoolMove(void);
-int APS5_VABI sceKernelMlockall(void);
+int APS5_VABI sceKernelMlockall(int flags);
 int APS5_VABI sceKernelMsync(void* address, std::size_t length, int flags);
 int APS5_VABI sceKernelNormalizePath(const char* path, std::size_t pathSize, char* normalizedPath, std::size_t normalizedSize);
 int APS5_VABI sceKernelNotifyAppEvent(void);
