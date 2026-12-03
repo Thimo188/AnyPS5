@@ -8,6 +8,7 @@
 
 extern "C" {
 
+#if !defined(APS5_AGC_VSH)
 uint32_t* APS5_VABI sceAgcDcbContextStateOp(CommandBuffer* buf, uint32_t operation) {
     if (operation != 1) {
         return sceAgcDcbContextStateOp_0100(buf, operation);
@@ -17,6 +18,7 @@ uint32_t* APS5_VABI sceAgcDcbContextStateOp(CommandBuffer* buf, uint32_t operati
     Agc::Command::Emit(buf, 0x12u, {operation}, __func__);
     return first;
 }
+#endif
 
 uint64_t APS5_VABI sceAgcDcbContextStateOpGetSize(uint32_t operation) {
     if (operation > 3) {
