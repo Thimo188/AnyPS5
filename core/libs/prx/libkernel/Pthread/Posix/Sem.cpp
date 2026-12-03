@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <cstddef>
 #include "SceTypes.hpp"
+#include "prx/libc/include/Api.hpp"
 #include "prx/libc/include/General.hpp"
 #include "Common.hpp"
 #include "../include/Cancel.hpp"
@@ -41,6 +42,7 @@ static constexpr std::string_view NAMED_SEMAPHORE_PREFIX = "/tmp/SEMD";
 static constexpr std::string_view NAMED_SEMAPHORE_FILE_PREFIX = "SEMD";
 
 static int Fail(int error) {
+    *__error_nid_postfix() = error;
     errno = error;
     return -1;
 }
@@ -124,7 +126,7 @@ int APS5_VABI sem_init_nid_postfix(void* sem, int pshared, unsigned int value) {
     auto semaphore = std::make_unique<PosixSemaphore>();
     semaphore->count = value;
     PosixSemaphore* raw = semaphore.get();
-    if (!GuestCopyOut_nid_no_patch(sem, &raw, sizeof(raw))) return Fail(PosixThread::GUEST_EINVAL);
+    if (!GuestCopyOut_nid_no_patch(sem, &raw, sizeof(raw))) return Fail(PosixThread::GUEST_EFAULT);
     semaphore.release();
     return 0;
 }
@@ -133,7 +135,7 @@ int APS5_VABI sem_destroy_nid_postfix(void* sem) {
     auto* semaphore = Get(sem);
     if (!semaphore || IsNamed(sem)) return Fail(PosixThread::GUEST_EINVAL);
     PosixSemaphore* cleared = nullptr;
-    if (!GuestCopyOut_nid_no_patch(sem, &cleared, sizeof(cleared))) return Fail(PosixThread::GUEST_EINVAL);
+    if (!GuestCopyOut_nid_no_patch(sem, &cleared, sizeof(cleared))) return Fail(PosixThread::GUEST_EFAULT);
     delete semaphore;
     return 0;
 }
@@ -165,8 +167,10 @@ int APS5_VABI sem_timedwait_nid_postfix(void* sem, const KernelTimespec* abstime
         }
     }
     if (!abstime) return WaitFor(semaphore, nullptr);
+    KernelTimespec timeout{};
+    if (!GuestCopyIn_nid_no_patch(&timeout, abstime, sizeof(timeout))) return Fail(PosixThread::GUEST_EFAULT);
     KernelUseconds usec = 0;
-    if (!PosixThread::RelativeMicroseconds(GUEST_REALTIME_CLOCK, abstime, &usec)) return Fail(PosixThread::GUEST_EINVAL);
+    if (!PosixThread::RelativeMicroseconds(GUEST_REALTIME_CLOCK, &timeout, &usec)) return Fail(PosixThread::GUEST_EINVAL);
     return WaitFor(semaphore, &usec);
 }
 
@@ -195,7 +199,7 @@ int APS5_VABI sem_getvalue_nid_postfix(void* sem, int* value) {
         std::lock_guard lock(semaphore->lock);
         current = static_cast<int>(semaphore->count);
     }
-    if (!GuestCopyOut_nid_no_patch(value, &current, sizeof(current))) return Fail(PosixThread::GUEST_EINVAL);
+    if (!GuestCopyOut_nid_no_patch(value, &current, sizeof(current))) return Fail(PosixThread::GUEST_EFAULT);
     return 0;
 }
 
