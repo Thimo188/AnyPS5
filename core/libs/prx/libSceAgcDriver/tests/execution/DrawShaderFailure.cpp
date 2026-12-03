@@ -204,6 +204,7 @@ void FailingShaderDecodeRecordsTheDraw(const char* tracePath, bool correlationEx
         return;
     }
     Require(WaitForTraceRecord(tracePath, "draw-attempt-failed"), "the capture trace received no draw-attempt-failed record");
+    Require(WaitForTraceRecord(tracePath, "draw-error submission="), "the capture trace received no draw-error record");
     const auto trace = ReadTraceFile(tracePath);
     const auto attempt = TraceLine(trace, "draw-attempt ");
     Require(!attempt.empty(), "the failed draw emitted no draw-attempt record");
@@ -250,6 +251,7 @@ void FailingShaderMaterializationRecordsTheDraw(const char* tracePath, bool corr
         return;
     }
     Require(WaitForTraceRecord(tracePath, "draw-shader-request-failed"), "the capture trace received no draw-shader-request-failed record");
+    Require(WaitForTraceRecord(tracePath, "draw-error submission="), "the capture trace received no draw-error record");
     const auto trace = ReadTraceFile(tracePath);
     const auto attempt = TraceLine(trace, "draw-attempt ");
     Require(!attempt.empty(), "the failed draw emitted no draw-attempt record");
@@ -297,11 +299,12 @@ void SuccessfulDrawEmitsNoFailureRecord(const char* tracePath) {
     const auto recorded = TraceLine(ReadTraceFile(tracePath), "draw-recorded token=" + token);
     const auto batch = TraceField(recorded, "batch");
     Require(!batch.empty() && batch != "0", "the draw-recorded record carries no actual batch serial");
-    Require(ReadTraceFile(tracePath).find("submit batch=" + batch + " ") != std::string::npos, "the recorded batch was not submitted");
-    const auto submit = TraceLine(ReadTraceFile(tracePath), "submit batch=" + batch + " ");
+    Require(WaitForTraceRecord(tracePath, "submit-confirmed batch=" + batch + " tokens=[" + token + "]\n"), "the confirmed submit record lost the draw token set");
+    const auto completedTrace = ReadTraceFile(tracePath);
+    Require(completedTrace.find("submit batch=" + batch + " ") != std::string::npos, "the recorded batch was not submitted");
+    const auto submit = TraceLine(completedTrace, "submit batch=" + batch + " ");
     Require(submit == "submit batch=" + batch + " tokens=[" + token + "]", "the submit record lost the draw token set");
-    Require(ReadTraceFile(tracePath).find("submit-confirmed batch=" + batch + " tokens=[" + token + "]") != std::string::npos, "the confirmed submit record lost the draw token set");
-    Require(trace.find("draw-shader-request-failed") == std::string::npos, "a successful draw emitted a draw-shader-request-failed record");
+    Require(completedTrace.find("draw-shader-request-failed") == std::string::npos, "a successful draw emitted a draw-shader-request-failed record");
 }
 
 void DisabledCorrelationTraceLeavesDrawBehaviorUnchanged(const char* tracePath) {

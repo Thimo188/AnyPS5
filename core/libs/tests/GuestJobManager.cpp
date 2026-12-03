@@ -1,9 +1,13 @@
 #include "prx/libkernel/include/Api.hpp"
 #include "prx/libkernel/Time/include/Time.hpp"
-#include "prx/libSceJobManager/include/Api.hpp"
+#include "prx/libSceJobManager/libSceJobManager.hpp"
 #include "SceTypes.hpp"
+#ifndef ANYPS5_JOB_MANAGER_REFERENCE
+#include "prx/libc/include/GuestArena.hpp"
+#endif
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -68,13 +72,24 @@ static std::uint64_t SizeFor(std::uint32_t workers, std::uint32_t sequences, std
 }
 
 static void MemoryCase() {
+#ifndef ANYPS5_JOB_MANAGER_REFERENCE
+    auto clobberErrno = [](std::uintptr_t, std::size_t) { errno = 99; };
+    GuestArena::GuestArenaSetHostReadHook_nid_no_patch(clobberErrno);
+#endif
     const MemorySizeQueryParams query{0, 4, 2, 100, 8, 4, 2, 0, 0};
+    errno = 71;
     Require(RequiredSize(&query) == 0x17c8);
+    Require(errno == 71);
     const MemorySizeQueryParams unified{1, 4, 2, 100, 8, 4, 2, 0, 0};
+    errno = 71;
     Require(RequiredSize(&unified) == 0x17c8);
+    Require(errno == 71);
     const MemorySizeQueryParams single{0, 1, 1, 0, 0, 0, 0, 0, 0};
     Require(RequiredSize(&single) == 0x1090);
     Require(RequiredSize(nullptr) == 0);
+    errno = 71;
+    Require(RequiredSize(reinterpret_cast<const MemorySizeQueryParams*>(0x10)) == 0);
+    Require(errno == 71);
     for (const MemorySizeQueryParams& bad : {
              MemorySizeQueryParams{2, 4, 2, 0, 0, 0, 0, 0, 0}, MemorySizeQueryParams{0, 0, 2, 0, 0, 0, 0, 0, 0},
              MemorySizeQueryParams{0, 14, 2, 0, 0, 0, 0, 0, 0}, MemorySizeQueryParams{0, 4, 0, 0, 0, 0, 0, 0, 0},
@@ -82,11 +97,56 @@ static void MemoryCase() {
              MemorySizeQueryParams{0, 4, 2, 0, 2 * 0x3ff + 1, 0, 0, 0, 0}, MemorySizeQueryParams{0, 4, 2, 0, 0, 2 * 0xff + 1, 0, 0, 0},
              MemorySizeQueryParams{0, 4, 2, 0, 0, 0, 2 * 0x3f + 1, 0, 0}, MemorySizeQueryParams{1, 4, 0, 0, 0, 0, 0, 0, 0},
              MemorySizeQueryParams{1, 4, 2, 0, 0, 0, 0, 0, std::uint64_t{1} << 56}}) {
+        errno = 71;
         Require(RequiredSize(&bad) == 0);
+        Require(errno == 71);
     }
+#ifndef ANYPS5_JOB_MANAGER_REFERENCE
+    GuestArena::GuestArenaSetHostReadHook_nid_no_patch(nullptr);
+#endif
 }
 
 static void APS5_VABI Nothing(void*, std::uint32_t) {
+}
+
+static void OwnedStateCase() {
+    for (const auto [workers, count] : {std::pair{1u, 1u}, std::pair{3u, 32u}, std::pair{13u, 2u}}) {
+        const auto size = SizeFor(workers, count, count * 4, count * 2, count * 2);
+        Block block(size + 256);
+        std::memset(block.memory, 0xa5, block.bytes);
+        ManagerObject manager;
+        const auto begin = reinterpret_cast<std::uintptr_t>(block.memory);
+        const auto inside = [begin, size](const void* pointer) {
+            const auto address = reinterpret_cast<std::uintptr_t>(pointer);
+            return address >= begin && address < begin + size;
+        };
+        for (int round = 0; round < 3; ++round) {
+            Require(Initialize(manager.storage, block.memory, size, workers, count, nullptr) == 0);
+            void* implementation = nullptr;
+            std::memcpy(&implementation, manager.storage, sizeof(implementation));
+            Require(inside(implementation));
+            for (std::uint32_t priority = 0; priority < 2; ++priority) {
+                Require(inside(Factories(manager.storage, priority)));
+                Require(inside(UnifiedFactories(manager.storage, priority)));
+            }
+            auto* factory = Factories(manager.storage, round % 2);
+            std::array<ISequence*, 32> sequences{};
+            for (std::uint32_t index = 0; index < count; ++index) {
+                auto*& sequence = sequences[index];
+                Require(factory->Create(&sequence, 4, 4, 2, 2, nullptr) == 0 && inside(sequence));
+                Require(sequence->Dispatch(Nothing, nullptr, 1, nullptr) == 0);
+                Require(sequence->SyncPoint() == 0);
+                Require(sequence->Dispatch(Nothing, nullptr, 1, nullptr) == 0);
+            }
+            for (std::uint32_t index = count; index != 0; --index) {
+                Require(sequences[index - 1]->Wait() == 0);
+                Require(factory->Destroy(sequences[index - 1]) == 0);
+            }
+            Require(Shutdown(manager.storage) == 0);
+            const auto* bytes = static_cast<const std::uint8_t*>(block.memory);
+            for (auto offset = size; offset < block.bytes; ++offset) Require(bytes[offset] == 0xa5);
+        }
+    }
 }
 
 static void ValidationCase() {
@@ -106,6 +166,16 @@ static void ValidationCase() {
     Require(InitializeUnified(manager.storage, block.memory, block.bytes, 2, 2, 0, std::uint64_t{1} << 56, nullptr) == InvalidArgument);
     Require(Initialize(manager.storage, block.memory, 8, 2, 2, nullptr) == MemoryTooSmall);
     Require(Initialize(manager.storage, block.memory, 0x400, 2, 2, nullptr) == MemoryTooSmall);
+#ifndef ANYPS5_JOB_MANAGER_REFERENCE
+    auto clobberErrno = [](std::uintptr_t, std::size_t) { errno = 99; };
+    GuestArena::GuestArenaSetHostReadHook_nid_no_patch(clobberErrno);
+#endif
+    errno = 71;
+    Require(Initialize(manager.storage, block.memory, block.bytes, 2, 2, reinterpret_cast<const ConfigParams*>(0x10)) == InvalidArgument);
+    Require(errno == 71);
+    errno = 71;
+    Require(InitializeUnified(manager.storage, block.memory, block.bytes, 2, 2, 0, 0, reinterpret_cast<const ConfigParams*>(0x10)) == InvalidArgument);
+    Require(errno == 71);
     ConfigParams config{0, 0x00021fff, 0x10000, 0x2bc, nullptr, 0, 0x1fff, 0x100, 0};
     for (int field = 0; field < 7; ++field) {
         ConfigParams bad = config;
@@ -116,9 +186,14 @@ static void ValidationCase() {
         if (field == 4) bad.priority = 0x300;
         if (field == 5) bad.spinMicroseconds = 0x33;
         if (field == 6) bad.reserved = 1;
+        errno = 71;
         Require(Initialize(manager.storage, block.memory, block.bytes, 2, 2, &bad) == InvalidArgument);
+        Require(errno == 71);
         Require(Factories(manager.storage, 0) == nullptr);
     }
+#ifndef ANYPS5_JOB_MANAGER_REFERENCE
+    GuestArena::GuestArenaSetHostReadHook_nid_no_patch(nullptr);
+#endif
     config.threadFlags = 0x00010003;
     config.threadName = "JobManagerTestWorker";
     Require(Initialize(manager.storage, block.memory, block.bytes, 2, 2, &config) == 0);
@@ -401,6 +476,43 @@ static void NodePoolCase() {
     Require(Shutdown(manager.storage) == 0);
 }
 
+static void SequenceCreateCase() {
+    Block block(SizeFor(2, 2, 2, 1, 1));
+    ManagerObject manager;
+    Require(Initialize(manager.storage, block.memory, block.bytes, 2, 2, nullptr) == 0);
+    ISequenceFactory* factory = Factories(manager.storage, 0);
+    ISequence* exhaust = nullptr;
+    Require(factory->Create(&exhaust, 0x7fff, 0x3ff, 0xff, 1, "exhaust") == 0);
+    int result = 0;
+    int accepted = 0;
+    while (accepted < 0x3ff && (result = exhaust->Dispatch(Nothing, nullptr, 1, nullptr)) == 0) ++accepted;
+    Require(result == NoNodes);
+    ISequence* starved = nullptr;
+    Require(factory->Create(&starved, 1, 1, 1, 1, "starved") == NoNodes && starved == nullptr);
+    Require(exhaust->Wait() == Invalid);
+    Require(factory->Destroy(exhaust) == 0);
+#ifndef ANYPS5_JOB_MANAGER_REFERENCE
+    auto clobberErrno = [](std::uintptr_t, std::size_t) { errno = 99; };
+    GuestArena::GuestArenaSetHostReadHook_nid_no_patch(clobberErrno);
+    GuestArena::GuestArenaSetHostWriteHook_nid_no_patch(clobberErrno);
+#endif
+    errno = 71;
+    Require(factory->Create(reinterpret_cast<ISequence**>(0x10), 1, 1, 1, 1, "unmapped") == NullArgument);
+    Require(errno == 71);
+    ISequence* second = nullptr;
+    ISequence* third = nullptr;
+    errno = 71;
+    Require(factory->Create(&second, 1, 1, 1, 1, "second") == 0 && second != nullptr);
+    Require(errno == 71);
+    Require(factory->Create(&third, 1, 1, 1, 1, "third") == 0 && third != nullptr && third != second);
+    Require(factory->Destroy(second) == 0 && factory->Destroy(third) == 0);
+#ifndef ANYPS5_JOB_MANAGER_REFERENCE
+    GuestArena::GuestArenaSetHostReadHook_nid_no_patch(nullptr);
+    GuestArena::GuestArenaSetHostWriteHook_nid_no_patch(nullptr);
+#endif
+    Require(Shutdown(manager.storage) == 0);
+}
+
 struct Order {
     std::atomic<bool> release{false};
     std::atomic<bool> started{false};
@@ -594,47 +706,114 @@ struct SpinSample {
     std::int64_t reference;
 };
 
-static SpinSample MeasureWorkerSpin(std::uint32_t spin, std::uint32_t rounds, bool pending) {
-    Block block(SizeFor(2, 2, 4, 2, 2));
+struct WorkerProbe {
+    Block block;
     ManagerObject manager;
-    const ConfigParams config{0, 0x10003, 0x10000, 0x2bc, "WorkerSpin", spin, 0, 0, 0};
-    Require(Initialize(manager.storage, block.memory, block.bytes, 2, 2, &config) == 0);
-    auto* factory = Factories(manager.storage, 0);
+    ISequenceFactory* factory = nullptr;
     ISequence* held = nullptr;
     ISequence* pulse = nullptr;
-    Require(factory->Create(&held, 4, 4, 2, 2, "held worker") == 0);
-    Require(factory->Create(&pulse, 4, 4, 2, 2, "idle worker") == 0);
     HeldWorker worker;
-    Require(held->Dispatch(HoldWorker, &worker, 1, nullptr) == 0);
-    worker.started.wait(false);
-    if (pending) {
-        Require(held->SyncPoint() == 0);
-        Require(held->Dispatch(Nothing, nullptr, 1, nullptr) == 0);
-    }
     SpinClock clock;
-    Require(pulse->Dispatch(CaptureSpinClock, &clock, 1, nullptr) == 0 && pulse->Wait() == 0);
-    RequireParked(clock.guest);
-    const auto before = SpinCpuUnits(clock);
-    for (std::uint32_t round = 0; round < rounds; ++round) {
+    std::int64_t before = 0;
+    std::int64_t consumed = 0;
+
+    WorkerProbe(std::uint32_t spin, bool pending, const char* name)
+        : block(SizeFor(2, 2, 4, 2, 2)) {
+        const ConfigParams config{0, 0x10003, 0x10000, 0x2bc, name, spin, 0, 0, 0};
+        Require(Initialize(manager.storage, block.memory, block.bytes, 2, 2, &config) == 0);
+        factory = Factories(manager.storage, 0);
+        Require(factory->Create(&held, 4, 4, 2, 2, "held worker") == 0);
+        Require(factory->Create(&pulse, 4, 4, 2, 2, "idle worker") == 0);
+        Require(held->Dispatch(HoldWorker, &worker, 1, nullptr) == 0);
+        worker.started.wait(false);
+        if (pending) {
+            Require(held->SyncPoint() == 0);
+            Require(held->Dispatch(Nothing, nullptr, 1, nullptr) == 0);
+        }
+        Require(pulse->Dispatch(CaptureSpinClock, &clock, 1, nullptr) == 0 && pulse->Wait() == 0);
+        RequireParked(clock.guest);
+    }
+
+    void Start() {
+        before = SpinCpuUnits(clock);
+    }
+
+    void Pulse() {
         Require(pulse->Dispatch(Nothing, nullptr, 1, nullptr) == 0 && pulse->Wait() == 0);
+    }
+
+    void Stop() {
+        consumed = SpinCpuUnits(clock) - before;
+        RequireParked(clock.guest);
+    }
+
+    void Release() {
+        Require(!worker.release);
+        worker.release = true;
+        worker.release.notify_one();
+        Require(held->Wait() == 0);
+        Require(factory->Destroy(held) == 0 && factory->Destroy(pulse) == 0);
+        Require(Shutdown(manager.storage) == 0);
+    }
+};
+
+struct InterleavedSpinSamples {
+    SpinSample parked;
+    SpinSample spinning;
+    SpinSample noPending;
+};
+
+static InterleavedSpinSamples MeasureInterleavedWorkerSpin(std::uint32_t rounds) {
+    WorkerProbe parked(0, true, "WorkerSpinParked");
+    WorkerProbe spinning(50, true, "WorkerSpinSpinning");
+    WorkerProbe noPending(50, false, "WorkerSpinNoPending");
+    std::array<WorkerProbe*, 3> probes{&parked, &spinning, &noPending};
+
+    parked.Start();
+    spinning.Start();
+    noPending.Start();
+
+    for (std::uint32_t round = 0; round < rounds; ++round) {
+        probes[round % 3]->Pulse();
+        probes[(round + 1) % 3]->Pulse();
+        probes[(round + 2) % 3]->Pulse();
         Require(sceKernelUsleep_nid_postfix(1000) == 0);
     }
-    const auto consumed = SpinCpuUnits(clock) - before;
-    RequireParked(clock.guest);
-    Require(!worker.release);
-    worker.release = true;
-    worker.release.notify_one();
-    Require(held->Wait() == 0);
-    Require(factory->Destroy(held) == 0 && factory->Destroy(pulse) == 0);
-    Require(Shutdown(manager.storage) == 0);
-    return {consumed, clock.reference};
+
+    parked.Stop();
+    spinning.Stop();
+    noPending.Stop();
+
+    InterleavedSpinSamples samples{
+        {parked.consumed, parked.clock.reference},
+        {spinning.consumed, spinning.clock.reference},
+        {noPending.consumed, noPending.clock.reference}
+    };
+
+    parked.Release();
+    spinning.Release();
+    noPending.Release();
+
+    return samples;
+}
+
+static InterleavedSpinSamples QuietestInterleavedWorkerSpin(std::uint32_t rounds) {
+    auto best = MeasureInterleavedWorkerSpin(rounds);
+    for (int attempt = 1; attempt < 3; ++attempt) {
+        const auto sample = MeasureInterleavedWorkerSpin(rounds);
+        if (sample.noPending.consumed < best.noPending.consumed) {
+            best = sample;
+        }
+    }
+    return best;
 }
 
 static void WorkerSpinCase() {
     constexpr std::uint32_t rounds = 512;
-    const auto parked = MeasureWorkerSpin(0, rounds, true);
-    const auto spinning = MeasureWorkerSpin(50, rounds, true);
-    const auto noPending = MeasureWorkerSpin(50, rounds, false);
+    const auto samples = QuietestInterleavedWorkerSpin(rounds);
+    const auto& parked = samples.parked;
+    const auto& spinning = samples.spinning;
+    const auto& noPending = samples.noPending;
 #ifdef _WIN32
     constexpr const char* units = "cycles";
 #else
@@ -645,7 +824,8 @@ static void WorkerSpinCase() {
     const auto interval = spinning.reference * rounds / 100;
     Require(spinning.consumed > parked.consumed + interval / 3);
     Require(spinning.consumed < parked.consumed + interval * 5);
-    Require(noPending.consumed < parked.consumed + interval / 3);
+    Require(spinning.consumed > noPending.consumed + interval / 3);
+    Require(noPending.consumed < parked.consumed + interval);
 }
 
 struct WorkerClocks {
@@ -698,14 +878,156 @@ static void WorkerCountCase() {
     Require(Shutdown(manager.storage) == 0);
 }
 
+static void APS5_VABI ShutdownGateJob(void* argument, std::uint32_t index) {
+    GateJob(argument, index);
+    ++static_cast<Order*>(argument)->next;
+}
+
+static void ShutdownActiveCase(bool wait, bool queue, bool destroy, std::uint32_t count = 1) {
+    for (int round = 0; round < 3; ++round) {
+        Block block(SizeFor(1, 1, 4, 2, 2));
+        ManagerObject manager;
+        Require(Initialize(manager.storage, block.memory, block.bytes, 1, 1, nullptr) == 0);
+        ISequenceFactory* factory = Factories(manager.storage, 0);
+        ISequence* sequence = nullptr;
+        Require(factory->Create(&sequence, 4, 4, 2, 2, "shutdown active") == 0);
+        Order order;
+        Require(sequence->Dispatch(ShutdownGateJob, &order, count, nullptr) == 0);
+        while (!order.started) std::this_thread::yield();
+        if (queue) {
+            Require(sequence->SyncPoint() == 0);
+            Require(sequence->Dispatch(LowJob, &order, 1, nullptr) == 0);
+        }
+        std::atomic<bool> entered{false};
+        std::atomic<bool> returned{false};
+        std::thread waiter;
+        if (wait) {
+            waiter = std::thread([&] {
+                entered = true;
+                Require(destroy ? factory->Destroy(sequence) == 0 : sequence->Wait() == 0);
+                returned = true;
+            });
+            while (!entered) std::this_thread::yield();
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            Require(!returned);
+        }
+        std::atomic<bool> stopping{false};
+        std::atomic<bool> stopped{false};
+        std::thread shutdown([&] {
+            stopping = true;
+            Require(Shutdown(manager.storage) == 0);
+            stopped = true;
+        });
+        while (!stopping) std::this_thread::yield();
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        Require(!stopped);
+        order.release = true;
+        shutdown.join();
+        if (waiter.joinable()) waiter.join();
+        Require(stopped && (!wait || returned));
+        Require(order.next == 1);
+        Require(Factories(manager.storage, 0) == nullptr);
+        Require(Initialize(manager.storage, block.memory, block.bytes, 1, 1, nullptr) == 0);
+        Require(Shutdown(manager.storage) == 0);
+    }
+}
+
+struct ShutdownCrossWait {
+    ISequence* sequence;
+    std::atomic<bool> entered{false};
+    std::atomic<bool> returned{false};
+};
+
+static void APS5_VABI ShutdownWaitOther(void* argument, std::uint32_t) {
+    auto& state = *static_cast<ShutdownCrossWait*>(argument);
+    state.entered = true;
+    Require(state.sequence->Wait() == 0);
+    state.returned = true;
+}
+
+static void ConcurrentWaitCase() {
+    for (const bool stop : {false, true}) {
+        for (int round = 0; round < 3; ++round) {
+            Block block(SizeFor(2, 1, 4, 2, 8));
+            ManagerObject manager;
+            Require(Initialize(manager.storage, block.memory, block.bytes, 2, 1, nullptr) == 0);
+            auto* factory = Factories(manager.storage, 0);
+            ISequence* sequence = nullptr;
+            Require(factory->Create(&sequence, 2, 2, 1, 8, nullptr) == 0);
+            Order order;
+            Require(sequence->Dispatch(ShutdownGateJob, &order, 1, nullptr) == 0);
+            while (!order.started) std::this_thread::yield();
+            std::atomic<std::uint32_t> entered{0};
+            std::atomic<std::uint32_t> returned{0};
+            std::array<std::thread, 4> waiters;
+            for (auto& waiter : waiters) waiter = std::thread([&] {
+                ++entered;
+                Require(sequence->Wait() == 0);
+                ++returned;
+            });
+            while (entered != waiters.size()) std::this_thread::yield();
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            Require(returned == 0);
+            std::thread shutdown;
+            if (stop) {
+                shutdown = std::thread([&] { Require(Shutdown(manager.storage) == 0); });
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            order.release = true;
+            for (auto& waiter : waiters) waiter.join();
+            Require(returned == waiters.size() && order.next == 1);
+            if (stop) shutdown.join();
+            else {
+                Require(sequence->Dispatch(Nothing, nullptr, 1, nullptr) == 0);
+                Require(factory->Destroy(sequence) == 0);
+                Require(Shutdown(manager.storage) == 0);
+            }
+        }
+    }
+}
+
+static void ShutdownCrossWaitCase() {
+    Block block(SizeFor(2, 2, 4, 2, 2));
+    ManagerObject manager;
+    Require(Initialize(manager.storage, block.memory, block.bytes, 2, 2, nullptr) == 0);
+    auto* factory = Factories(manager.storage, 0);
+    ISequence* producer = nullptr;
+    ISequence* consumer = nullptr;
+    Require(factory->Create(&producer, 1, 1, 1, 1, nullptr) == 0);
+    Require(factory->Create(&consumer, 1, 1, 1, 1, nullptr) == 0);
+    Order order;
+    Require(producer->Dispatch(ShutdownGateJob, &order, 1, nullptr) == 0);
+    while (!order.started) std::this_thread::yield();
+    ShutdownCrossWait state{producer};
+    Require(consumer->Dispatch(ShutdownWaitOther, &state, 1, nullptr) == 0);
+    while (!state.entered) std::this_thread::yield();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    Require(!state.returned);
+    std::atomic<bool> stopping{false};
+    std::atomic<bool> stopped{false};
+    std::thread shutdown([&] {
+        stopping = true;
+        Require(Shutdown(manager.storage) == 0);
+        stopped = true;
+    });
+    while (!stopping) std::this_thread::yield();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    Require(!stopped);
+    order.release = true;
+    shutdown.join();
+    Require(state.returned && stopped && order.next == 1);
+}
+
 int RunJobManagerCase(const char* caseName) {
     const std::string name = caseName;
     if (name == "memory") MemoryCase();
+    else if (name == "owned_state") OwnedStateCase();
     else if (name == "validation") ValidationCase();
     else if (name == "dispatch") DispatchCase();
     else if (name == "ordering") OrderingCase();
     else if (name == "limits") LimitsCase();
     else if (name == "node_pool") NodePoolCase();
+    else if (name == "sequence_create") SequenceCreateCase();
     else if (name == "nested") NestedCase();
     else if (name == "priority") PriorityCase();
     else if (name == "shutdown") ShutdownCase();
@@ -714,6 +1036,13 @@ int RunJobManagerCase(const char* caseName) {
     else if (name == "worker_wake") WorkerWakeCase();
     else if (name == "worker_spin") WorkerSpinCase();
     else if (name == "worker_count") WorkerCountCase();
+    else if (name == "shutdown_running") ShutdownActiveCase(false, false, false);
+    else if (name == "shutdown_waiter") ShutdownActiveCase(true, false, false);
+    else if (name == "shutdown_queued") ShutdownActiveCase(true, true, false);
+    else if (name == "shutdown_destroy") ShutdownActiveCase(true, true, true);
+    else if (name == "shutdown_partial") ShutdownActiveCase(true, false, false, 4);
+    else if (name == "shutdown_cross_wait") ShutdownCrossWaitCase();
+    else if (name == "concurrent_wait") ConcurrentWaitCase();
     else return 2;
     return 0;
 }

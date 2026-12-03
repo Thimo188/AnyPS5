@@ -1,20 +1,30 @@
 #include "prx/libkernel/include/Api.hpp"
 #include "SceTypes.hpp"
+#include <atomic>
+#include <cstdio>
+#include <source_location>
+#include <thread>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 
 static constexpr int SCE_OK = 0;
-static constexpr std::size_t DefaultGuardSize = 0x1000;
+static constexpr std::size_t DefaultGuardSize = 0x4000;
 
-static void Require(bool value) { if (!value) std::abort(); }
+static void Require(bool value, std::source_location location = std::source_location::current()) {
+    if (value) return;
+    std::fprintf(stderr, "%s:%u: requirement failed\n", location.file_name(), location.line());
+    std::abort();
+}
 
 struct Probe {
     std::size_t viaSce = 0;
     std::size_t viaNp = 0;
+    std::atomic<bool> ready{false};
+    std::atomic<bool> release{false};
 };
 
-static void* ProbeEntry(void* opaque) {
+static void* APS5_VABI ProbeEntry(void* opaque) {
     auto* probe = static_cast<Probe*>(opaque);
     const Pthread self = scePthreadSelf();
     PthreadAttr attr = nullptr;
@@ -27,6 +37,8 @@ static void* ProbeEntry(void* opaque) {
     Require(pthread_attr_get_np_nid_postfix(self, &np) == SCE_OK);
     Require(pthread_attr_getguardsize_nid_postfix(&np, &probe->viaNp) == SCE_OK);
     Require(scePthreadAttrDestroy(&np) == SCE_OK);
+    probe->ready.store(true, std::memory_order_release);
+    while (!probe->release.load(std::memory_order_acquire)) std::this_thread::yield();
     return nullptr;
 }
 
@@ -56,10 +68,12 @@ int main() {
         Probe probe{};
         Pthread thread = nullptr;
         Require(scePthreadCreate(&thread, &attr, ProbeEntry, &probe, "guard-probe") == SCE_OK);
+        while (!probe.ready.load(std::memory_order_acquire)) std::this_thread::yield();
+        RequireProbe(thread, size);
+        probe.release.store(true, std::memory_order_release);
         void* retval = nullptr;
         Require(scePthreadJoin(thread, &retval) == SCE_OK);
         Require(probe.viaSce == size && probe.viaNp == size);
-        RequireProbe(thread, size);
         Require(scePthreadAttrDestroy(&attr) == SCE_OK);
     }
     {
@@ -68,10 +82,12 @@ int main() {
         Probe probe{};
         Pthread thread = nullptr;
         Require(scePthreadCreate(&thread, &attr, ProbeEntry, &probe, "guard-default") == SCE_OK);
+        while (!probe.ready.load(std::memory_order_acquire)) std::this_thread::yield();
+        RequireProbe(thread, DefaultGuardSize);
+        probe.release.store(true, std::memory_order_release);
         void* retval = nullptr;
         Require(scePthreadJoin(thread, &retval) == SCE_OK);
         Require(probe.viaSce == DefaultGuardSize && probe.viaNp == DefaultGuardSize);
-        RequireProbe(thread, DefaultGuardSize);
         Require(scePthreadAttrDestroy(&attr) == SCE_OK);
     }
     {
