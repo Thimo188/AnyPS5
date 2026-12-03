@@ -50,8 +50,10 @@ static int Fail(int error) {
 static PosixSemaphore* Get(void* sem) {
     if (!sem) return nullptr;
     PosixSemaphore* semaphore = nullptr;
-    if (!GuestCopyIn_nid_no_patch(&semaphore, sem, sizeof(semaphore))) return nullptr;
-    return semaphore;
+    const int savedErrno = errno;
+    const bool ok = GuestCopyIn_nid_no_patch(&semaphore, sem, sizeof(semaphore));
+    errno = savedErrno;
+    return ok ? semaphore : nullptr;
 }
 
 struct NamedSemaphoreMapping {
@@ -121,12 +123,11 @@ extern "C" {
 int APS5_VABI sem_init_nid_postfix(void* sem, int pshared, unsigned int value) {
     (void)pshared;
     if (!sem || value > GUEST_SEM_VALUE_MAX) return Fail(PosixThread::GUEST_EINVAL);
-    auto* semaphore = new PosixSemaphore();
+    auto semaphore = std::make_unique<PosixSemaphore>();
     semaphore->count = value;
-    if (!GuestCopyOut_nid_no_patch(sem, &semaphore, sizeof(semaphore))) {
-        delete semaphore;
-        return Fail(PosixThread::GUEST_EFAULT);
-    }
+    PosixSemaphore* raw = semaphore.get();
+    if (!GuestCopyOut_nid_no_patch(sem, &raw, sizeof(raw))) return Fail(PosixThread::GUEST_EFAULT);
+    semaphore.release();
     return 0;
 }
 
@@ -134,9 +135,7 @@ int APS5_VABI sem_destroy_nid_postfix(void* sem) {
     auto* semaphore = Get(sem);
     if (!semaphore || IsNamed(sem)) return Fail(PosixThread::GUEST_EINVAL);
     PosixSemaphore* cleared = nullptr;
-    if (!GuestCopyOut_nid_no_patch(sem, &cleared, sizeof(cleared))) {
-        return Fail(PosixThread::GUEST_EFAULT);
-    }
+    if (!GuestCopyOut_nid_no_patch(sem, &cleared, sizeof(cleared))) return Fail(PosixThread::GUEST_EFAULT);
     delete semaphore;
     return 0;
 }
@@ -195,14 +194,12 @@ int APS5_VABI sem_post_nid_postfix(void* sem) {
 int APS5_VABI sem_getvalue_nid_postfix(void* sem, int* value) {
     auto* semaphore = Get(sem);
     if (!semaphore || !value) return Fail(PosixThread::GUEST_EINVAL);
-    int count = 0;
+    int current = 0;
     {
         std::lock_guard lock(semaphore->lock);
-        count = static_cast<int>(semaphore->count);
+        current = static_cast<int>(semaphore->count);
     }
-    if (!GuestCopyOut_nid_no_patch(value, &count, sizeof(count))) {
-        return Fail(PosixThread::GUEST_EFAULT);
-    }
+    if (!GuestCopyOut_nid_no_patch(value, &current, sizeof(current))) return Fail(PosixThread::GUEST_EFAULT);
     return 0;
 }
 
@@ -266,11 +263,9 @@ void* APS5_VABI sem_open_nid_postfix(const char* name, int flags, ...) {
             Fail(GUEST_ENOENT);
             return nullptr;
         }
-        if (value > GUEST_SEM_VALUE_MAX)
-            throw std::runtime_error("sem_open: initial value " + std::to_string(value) + " is above SEM_VALUE_MAX, which FreeBSD stores unchecked");
         object = std::make_shared<NamedSemaphore>();
         object->semaphore = std::make_unique<PosixSemaphore>();
-        object->semaphore->count = value;
+        object->semaphore->count = value & GUEST_SEM_VALUE_MAX;
         named.linked.emplace(file, object);
     }
     if (!object->mapping) {
