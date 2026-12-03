@@ -8,8 +8,16 @@
 
 extern "C" {
 
+std::uint32_t* APS5_VABI sceAgcDcbSetCfRegisterDirect(CommandBuffer* buf, ShaderRegister reg) {
+    return Agc::Command::WriteRegisterRange(buf, 0x68u, reg.offset & 0xffffu, &reg.value, 1u, __func__);
+}
+
+std::uint32_t* APS5_VABI sceAgcDcbSetCfRegisterRangeDirect(CommandBuffer* buf, std::uint32_t offset, const std::uint32_t* values, std::uint32_t numValues) {
+    return Agc::Command::WriteRegisterRange(buf, 0x68u, offset, values, numValues, __func__);
+}
+
 uint32_t* APS5_VABI sceAgcDcbSetCxRegisterDirect(CommandBuffer* buf, ShaderRegister reg) {
-    return Agc::Command::WriteRegisterRange(buf, 0x69u, reg.offset, &reg.value, 1u, __func__);
+    return Agc::Command::WriteRegisterRange(buf, 0x69u, reg.offset & 0xffffu, &reg.value, 1u, __func__);
 }
 
 uint32_t APS5_VABI sceAgcDcbSetCxRegisterDirectGetSize(void) {
@@ -21,12 +29,12 @@ std::uint32_t* APS5_VABI sceAgcDcbSetCxRegistersIndirect(CommandBuffer* buf, con
 }
 
 std::uint32_t APS5_VABI sceAgcDcbSetCxRegistersIndirectGetSize(std::uint32_t numRegs) {
-    Agc::Command::CheckBits(numRegs, 0x3fffu, __func__);
+    static_cast<void>(numRegs);
     return 20;
 }
 
 uint32_t* APS5_VABI sceAgcDcbSetShRegisterDirect(CommandBuffer* buf, ShaderRegister reg) {
-    return Agc::Command::WriteRegisterRange(buf, 0x76u, reg.offset, &reg.value, 1u, __func__);
+    return Agc::Command::WriteRegisterRange(buf, 0x76u, reg.offset & 0xffffu, &reg.value, 1u, __func__);
 }
 
 std::uint32_t APS5_VABI sceAgcDcbSetShRegisterDirectGetSize() {
@@ -38,12 +46,12 @@ std::uint32_t* APS5_VABI sceAgcDcbSetShRegistersIndirect(CommandBuffer* buf, con
 }
 
 std::uint32_t APS5_VABI sceAgcDcbSetShRegistersIndirectGetSize(std::uint32_t numRegs) {
-    Agc::Command::CheckBits(numRegs, 0x3fffu, __func__);
+    static_cast<void>(numRegs);
     return 20;
 }
 
 uint32_t* APS5_VABI sceAgcDcbSetUcRegisterDirect(CommandBuffer* buf, ShaderRegister reg) {
-    return Agc::Command::WriteRegisterRange(buf, 0x79u, reg.offset, &reg.value, 1u, __func__);
+    return Agc::Command::WriteRegisterRange(buf, 0x79u, reg.offset & 0xffffu, &reg.value, 1u, __func__);
 }
 
 std::uint32_t APS5_VABI sceAgcDcbSetUcRegisterDirectGetSize() {
@@ -55,7 +63,7 @@ std::uint32_t* APS5_VABI sceAgcDcbSetUcRegistersIndirect(CommandBuffer* buf, con
 }
 
 std::uint32_t APS5_VABI sceAgcDcbSetUcRegistersIndirectGetSize(std::uint32_t numRegs) {
-    Agc::Command::CheckBits(numRegs, 0x3fffu, __func__);
+    static_cast<void>(numRegs);
     return 20;
 }
 

@@ -1,4 +1,3 @@
-#include "Translation/MemoryInstructions.hpp"
 #include "Translation/TranslationContext.hpp"
 #include "Recompiler.hpp"
 #include <stdexcept>
@@ -35,10 +34,29 @@ MemoryInfo imageMemoryInfoFromInstruction(const RdnaInstruction& inst) {
     memory.imageDimension = inst.imageDimension;
     memory.imageAddressComponents = inst.imageAddressComponents;
     memory.imageHasMip = inst.op == RdnaOpcode::ImageLoadMip || inst.op == RdnaOpcode::ImageStoreMip || inst.op == RdnaOpcode::ImageLoadMipPck || inst.op == RdnaOpcode::ImageLoadMipPckSgn || inst.op == RdnaOpcode::ImageStoreMipPck;
-    memory.imagePacked = inst.op == RdnaOpcode::ImageLoadPck || inst.op == RdnaOpcode::ImageLoadPckSgn || inst.op == RdnaOpcode::ImageLoadMipPck || inst.op == RdnaOpcode::ImageLoadMipPckSgn || inst.op == RdnaOpcode::ImageStorePck || inst.op == RdnaOpcode::ImageStoreMipPck;
+    memory.imagePacked = inst.op == RdnaOpcode::ImageLoadPck || inst.op == RdnaOpcode::ImageLoadPckSgn || inst.op == RdnaOpcode::ImageLoadMipPck || inst.op == RdnaOpcode::ImageLoadMipPckSgn || inst.op == RdnaOpcode::ImageStorePck || inst.op == RdnaOpcode::ImageStoreMipPck || inst.op == RdnaOpcode::ImageGather4hPck;
     memory.dataSigned = inst.op == RdnaOpcode::ImageLoadPckSgn || inst.op == RdnaOpcode::ImageLoadMipPckSgn;
     memory.imageR128 = inst.imageR128;
     return memory;
+}
+
+IrOpcode imageAtomic64Opcode(IrOpcode opcode) {
+    switch (opcode) {
+    case IrOpcode::ImageAtomicSwap32: return IrOpcode::ImageAtomicSwap64;
+    case IrOpcode::ImageAtomicIAdd32: return IrOpcode::ImageAtomicIAdd64;
+    case IrOpcode::ImageAtomicISub32: return IrOpcode::ImageAtomicISub64;
+    case IrOpcode::ImageAtomicUMin32: return IrOpcode::ImageAtomicUMin64;
+    case IrOpcode::ImageAtomicUMax32: return IrOpcode::ImageAtomicUMax64;
+    case IrOpcode::ImageAtomicSMin32: return IrOpcode::ImageAtomicSMin64;
+    case IrOpcode::ImageAtomicSMax32: return IrOpcode::ImageAtomicSMax64;
+    case IrOpcode::ImageAtomicAnd32: return IrOpcode::ImageAtomicAnd64;
+    case IrOpcode::ImageAtomicOr32: return IrOpcode::ImageAtomicOr64;
+    case IrOpcode::ImageAtomicXor32: return IrOpcode::ImageAtomicXor64;
+    case IrOpcode::ImageAtomicInc32: return IrOpcode::ImageAtomicInc64;
+    case IrOpcode::ImageAtomicDec32: return IrOpcode::ImageAtomicDec64;
+    case IrOpcode::ImageAtomicCmpSwap32: return IrOpcode::ImageAtomicCmpSwap64;
+    default: throw std::runtime_error("64-bit " + std::string(IrOpcodeName(opcode)) + " is not implemented");
+    }
 }
 
 }
@@ -72,17 +90,29 @@ bool TranslationContext::imageBvhIntersectRay(const RdnaInstruction& inst) {
 }
 
 bool TranslationContext::imageAtomic(const RdnaInstruction& inst, IrOpcode opcode) {
-    const MemoryInfo memory = imageMemoryInfoFromInstruction(inst);
+    if (inst.dataBits == 64u) {
+        opcode = imageAtomic64Opcode(opcode);
+    }
+    MemoryInfo memory = imageMemoryInfoFromInstruction(inst);
+    memory.flushDenormals = floatAtomicFlush(opcode);
     IrValue* resource = getImageResource(memory);
     IrValue* address = makeImageAddress(inst, inst.source0);
     const MemoryFlags flags = addMemoryInfo(memory, inst.programCounter);
-    const IrU32 value = readU32(inst.destination);
     IrValue& exec = ir.GetExec();
     IrValue* result;
-    if (opcode == IrOpcode::ImageAtomicCmpSwap32 || opcode == IrOpcode::ImageAtomicFCmpSwap32) {
+    if (opcode == IrOpcode::ImageAtomicCmpSwap64) {
+        const IrU64 value = readU64(inst.destination);
+        const IrU64 comparator = readU64(offsetOperand(inst.destination, 2u));
+        result = &ir.Emit(opcode, IrOpcodeType(opcode), {resource, address, &value.Value(), &comparator.Value(), &exec}, flags);
+    } else if (IsImageAtomic64Opcode(opcode)) {
+        const IrU64 value = readU64(inst.destination);
+        result = &ir.Emit(opcode, IrOpcodeType(opcode), {resource, address, &value.Value(), &exec}, flags);
+    } else if (opcode == IrOpcode::ImageAtomicCmpSwap32 || opcode == IrOpcode::ImageAtomicFCmpSwap32) {
+        const IrU32 value = readU32(inst.destination);
         const IrU32 comparator = readU32(offsetOperand(inst.destination, 1u));
         result = &ir.Emit(opcode, IrOpcodeType(opcode), {resource, address, &value.Value(), &comparator.Value(), &exec}, flags);
     } else {
+        const IrU32 value = readU32(inst.destination);
         result = &ir.Emit(opcode, IrOpcodeType(opcode), {resource, address, &value.Value(), &exec}, flags);
     }
     if (inst.glc) {
@@ -95,7 +125,7 @@ bool TranslationContext::imageGetResinfo(const RdnaInstruction& inst) {
     const MemoryInfo memory = imageMemoryInfoFromInstruction(inst);
     IrValue* resource = getImageResource(memory);
     IrValue* address = makeImageAddress(inst, inst.source0);
-    IrValue& result = ir.Emit(IrOpcode::ImageQueryDimensions, IrOpcodeType(IrOpcode::ImageQueryDimensions), {resource, address}, addMemoryInfo(memory, inst.programCounter));
+    IrValue& result = ir.Emit(IrOpcode::ImageQueryDimensions, IrOpcodeType(IrOpcode::ImageQueryDimensions), {resource, address, &ir.GetExec()}, addMemoryInfo(memory, inst.programCounter));
     writeImageComponents(inst.destination, &result, memory, 4u);
     return true;
 }
@@ -105,8 +135,32 @@ bool TranslationContext::imageGetLod(const RdnaInstruction& inst) {
     IrValue* resource = getImageResource(memory);
     IrValue* sampler = getSamplerResource(memory);
     IrValue* address = makeImageAddress(inst, inst.source0);
-    IrValue& result = ir.Emit(IrOpcode::ImageQueryLod, IrOpcodeType(IrOpcode::ImageQueryLod), {resource, sampler, address}, addMemoryInfo(memory, inst.programCounter));
+    IrValue& result = ir.Emit(IrOpcode::ImageQueryLod, IrOpcodeType(IrOpcode::ImageQueryLod), {resource, sampler, address, &ir.GetExec()}, addMemoryInfo(memory, inst.programCounter));
     writeImageComponents(inst.destination, &result, memory, 2u);
+    return true;
+}
+
+bool TranslationContext::imageBy(const RdnaInstruction& inst) {
+    const auto id = inst.imageOpcodeId;
+    const bool packed = id >= 0x70u;
+    const bool store = packed && id >= 0x76u;
+    if (!packed && (id & 0x10u) != 0u) {
+        throw std::runtime_error("MIMG BY2/BY4 stores are not implemented");
+    }
+    MemoryInfo memory = imageMemoryInfoFromInstruction(inst);
+    memory.imageHasMip = packed ? id == 0x73u || id == 0x74u || id == 0x79u || id == 0x7au : (id & 8u) != 0u;
+    memory.imagePacked = packed;
+    memory.imageByElements = packed ? (id == 0x71u || id == 0x74u || id == 0x77u || id == 0x7au ? 4u : 2u) : (id & 1u) != 0u ? 4u : 2u;
+    IrValue* resource = getImageResource(memory);
+    IrValue* address = makeImageAddress(inst, inst.source0);
+    IrValue& exec = ir.GetExec();
+    if (store) {
+        IrValue* data = constructU32x4(inst.destination, memory.dataDwords);
+        (void)ir.Emit(IrOpcode::ImageWrite, IrOpcodeType(IrOpcode::ImageWrite), {resource, address, data, &exec}, addMemoryInfo(memory, inst.programCounter));
+        return true;
+    }
+    IrValue& result = ir.Emit(IrOpcode::ImageRead, IrOpcodeType(IrOpcode::ImageRead), {resource, address, &exec}, addMemoryInfo(memory, inst.programCounter));
+    writeImageComponents(inst.destination, &result, memory, 4u);
     return true;
 }
 
@@ -157,25 +211,27 @@ bool TranslationContext::imageSample(const RdnaInstruction& inst) {
     IrValue* resource = getImageResource(memory);
     IrValue* sampler = getSamplerResource(memory);
     IrValue* address = makeImageAddress(inst, inst.source0);
-    IrValue& result = ir.Emit(IrOpcode::ImageSampleRaw, IrOpcodeType(IrOpcode::ImageSampleRaw), {resource, sampler, address}, addMemoryInfo(memory, inst.programCounter));
-    const bool dref = (memory.imageSampleFlags & RdnaImageSampleFlagCompare) != 0u;
-    if (dref && memory.dataBits != 16u) {
-        IrValue& component = ir.CompositeExtract(result, 0u);
-        for (std::uint32_t index = 0; index < memory.dataDwords; ++index) {
-            writeOperand(offsetOperand(inst.destination, index), &component);
-        }
-    } else {
-        writeImageComponents(inst.destination, &result, memory, 4u);
-    }
+    IrValue& result = ir.Emit(IrOpcode::ImageSampleRaw, IrOpcodeType(IrOpcode::ImageSampleRaw), {resource, sampler, address, &ir.GetExec()}, addMemoryInfo(memory, inst.programCounter));
+    writeImageComponents(inst.destination, &result, memory, 4u);
     return true;
 }
 
 bool TranslationContext::imageGather(const RdnaInstruction& inst) {
+    if ((inst.op == RdnaOpcode::ImageGather4hPck || inst.op == RdnaOpcode::ImageGather8hPck) && inst.dataBits != 32u) {
+        throw std::runtime_error("packed horizontal gather with D16 data is not measured");
+    }
     const MemoryInfo memory = imageMemoryInfoFromInstruction(inst);
+    if (inst.op == RdnaOpcode::ImageGather8hPck) {
+        if ((inst.rawWords[0] & 0x00030000u) != 0u) throw std::runtime_error("packed horizontal gather 8h with TFE or LWE is not measured");
+        for (std::uint32_t index = 0; index < memory.dataDwords; ++index) {
+            writeOperand(offsetOperand(inst.destination, index), &ir.Constant(0u));
+        }
+        return true;
+    }
     IrValue* resource = getImageResource(memory);
     IrValue* sampler = getSamplerResource(memory);
     IrValue* address = makeImageAddress(inst, inst.source0);
-    IrValue& result = ir.Emit(IrOpcode::ImageGatherRaw, IrOpcodeType(IrOpcode::ImageGatherRaw), {resource, sampler, address}, addMemoryInfo(memory, inst.programCounter));
+    IrValue& result = ir.Emit(IrOpcode::ImageGatherRaw, IrOpcodeType(IrOpcode::ImageGatherRaw), {resource, sampler, address, &ir.GetExec()}, addMemoryInfo(memory, inst.programCounter));
     for (std::uint32_t index = 0; index < memory.dataDwords; ++index) {
         writeOperand(offsetOperand(inst.destination, index), &ir.CompositeExtract(result, index));
     }

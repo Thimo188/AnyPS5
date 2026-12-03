@@ -3,6 +3,7 @@
 #include "prx/libSceAgcDriver/Graphics/include/TextureTiling.hpp"
 #include "Recompiler.hpp"
 #include "VulkanTestDevice.hpp"
+#include "ExecutionHelpers.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -58,12 +59,6 @@ constexpr std::array<Format, 11> Formats{{
     {"32_32_32_32_FLOAT", 77u, 16u, true},
 }};
 
-std::string Hex(std::uint32_t value) {
-    char text[16];
-    std::snprintf(text, sizeof(text), "0x%08x", value);
-    return text;
-}
-
 std::vector<AgcDriver::Graphics::TileMipLayout> Mips(const Format& format) {
     return AgcDriver::Graphics::ComputeMipLayout(AgcDriver::Graphics::TextureTileMode::kLinear, format.format, Width, 1u, Levels);
 }
@@ -105,11 +100,6 @@ std::array<std::uint32_t, 4> RawTexel(const Format& format, std::uint32_t level,
     return words;
 }
 
-std::array<std::uint32_t, 4> BufferDescriptor(const void* data, std::uint32_t bytes) {
-    const auto address = reinterpret_cast<std::uintptr_t>(data);
-    return {static_cast<std::uint32_t>(address), static_cast<std::uint32_t>((address >> 32u) & 0xffffu), bytes, 0x01016facu};
-}
-
 std::array<std::uint32_t, 8> TextureDescriptor(const void* data, std::uint32_t format, std::uint32_t swizzle) {
     const auto address = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(data));
     return {
@@ -140,8 +130,10 @@ void Run(AgcDriver::VulkanDevice& device, std::uint32_t format, std::uint32_t sw
         device.Target(),
         {0, 0, 0, 128}
     };
-    request.useCache = false;
     const auto result = ShaderRecompiler::Recompile(request);
+    static ShaderRecompiler::CompiledShaderArtifact first;
+    if (first.variantId == 0u) first = result;
+    else Require(result.cacheHit && result.variantId == first.variantId, "runtime image format changed the compiled artifact");
     device.Dispatch(result, 1, 1, 1, {}, reinterpret_cast<std::uintptr_t>(code.data()));
     device.WaitIdle();
 }

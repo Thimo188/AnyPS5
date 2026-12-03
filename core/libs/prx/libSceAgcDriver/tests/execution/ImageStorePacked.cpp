@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -57,7 +58,7 @@ public:
         block = static_cast<std::uint8_t*>(std::aligned_alloc(BlockBytes, BlockBytes));
 #endif
         Require(block != nullptr, "image store packed: cannot allocate the guest block");
-        GuestAllocations::Mutation().Add(block, BlockBytes, true, true);
+        GuestAllocations::Mutation().Add(block, BlockBytes, true, true, true);
     }
 
     ~GuestBlock() {
@@ -84,7 +85,7 @@ struct Format {
     std::uint32_t bytes;
 };
 
-constexpr std::array<Format, 10> Formats{{
+constexpr std::array<Format, 18> Formats{{
     {"8_UINT", 5u, 1u},
     {"16_UINT", 11u, 2u},
     {"8_8_UINT", 18u, 2u},
@@ -95,6 +96,14 @@ constexpr std::array<Format, 10> Formats{{
     {"32_32_UINT", 62u, 8u},
     {"16_16_16_16_UINT", 69u, 8u},
     {"32_32_32_32_FLOAT", 77u, 16u},
+    {"8_UNORM", 1u, 1u},
+    {"8_SNORM", 2u, 1u},
+    {"16_UNORM", 7u, 2u},
+    {"16_FLOAT", 13u, 2u},
+    {"16_16_SNORM", 24u, 4u},
+    {"8_8_8_8_UNORM", 56u, 4u},
+    {"8_8_8_8_SNORM", 57u, 4u},
+    {"16_16_16_16_FLOAT", 71u, 8u},
 }};
 
 std::uint32_t Levels(bool mip) {
@@ -179,8 +188,11 @@ void Run(AgcDriver::VulkanDevice& device, std::uint8_t* texels, std::span<const 
         device.Target(),
         {0, 0, 0, 128}
     };
-    request.useCache = false;
     const auto result = ShaderRecompiler::Recompile(request);
+    static std::map<std::uintptr_t, ShaderRecompiler::CompiledShaderArtifact> artifacts;
+    auto& first = artifacts[reinterpret_cast<std::uintptr_t>(code.data())];
+    if (first.variantId == 0u) first = result;
+    else Require(result.cacheHit && result.variantId == first.variantId, "runtime storage image changed the compiled artifact");
     device.Dispatch(result, 1, 1, 1, {}, reinterpret_cast<std::uintptr_t>(code.data()));
     device.WaitIdle();
     AgcDriver::Graphics::StorageTexture::FlushPending(reinterpret_cast<std::uintptr_t>(texels), TexelBytes, nullptr, "test");
@@ -239,7 +251,7 @@ int main() {
             Run(*device, texels, MipCode, format, IdentitySwizzle, true);
             Check(texels, format, true, "image_store_mip_pck");
         }
-        RequireRefused(*device, texels, {"8_8_8_8_UNORM", 56u, 4u}, "not reproducible");
+        RequireRefused(*device, texels, {"2_10_10_10_UNORM", 44u, 4u}, "bitfield");
         RequireRefused(*device, texels, {"32_32_32_FLOAT", 74u, 12u}, "does not write");
         std::puts("image store packed tests passed");
         return 0;
