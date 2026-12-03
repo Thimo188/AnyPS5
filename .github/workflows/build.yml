@@ -849,12 +849,20 @@ jobs:
             exit 1
           fi
           echo "lavapipe json: $json"
+      - name: Verify the shared compiler on self-hosted runners
+        if: runner.environment == 'self-hosted'
+        run: |
+          test -x /c/winlibs/mingw64/bin/gcc.exe
+          expected=${WINLIBS_RELEASE%%posix*}
+          actual=$(/c/winlibs/mingw64/bin/gcc.exe -dumpfullversion)
+          if [ "$actual" != "$expected" ]; then echo "::error::Install WinLibs $WINLIBS_RELEASE before starting the runner pool (found GCC $actual)"; exit 1; fi
       - id: toolchain
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v6
         with:
           path: C:\winlibs
           key: ${{ env.WINLIBS_ZIP }}
-      - if: steps.toolchain.outputs.cache-hit != 'true'
+      - if: steps.toolchain.outputs.cache-hit != 'true' && runner.environment != 'self-hosted'
         run: |
           curl -sSfL -o "$RUNNER_TEMP/winlibs.zip" "https://github.com/brechtsanders/winlibs_mingw/releases/download/$WINLIBS_RELEASE/$WINLIBS_ZIP"
           echo "$WINLIBS_SHA256  $RUNNER_TEMP/winlibs.zip" | sha256sum -c -
@@ -980,7 +988,7 @@ jobs:
       - name: Run the video output tests
         if: github.event_name != 'pull_request'
         shell: cmd
-        run: ctest --test-dir build -R video_out --no-tests=error --output-on-failure --timeout 120 --parallel 4 --output-log video_out.log --output-junit video_out.xml
+        run: ctest --test-dir build -R video_out --no-tests=error --output-on-failure --timeout 120 --parallel ${{ runner.environment == 'self-hosted' && '1' || '4' }} --output-log video_out.log --output-junit video_out.xml
         env:
           VK_DRIVER_FILES: ${{ runner.environment == 'self-hosted' && env.LAVAPIPE_ICD || '' }}
           ANYPS5_REQUIRE_VULKAN: 1
@@ -1004,7 +1012,7 @@ jobs:
           powershell -NoProfile -Command "Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers' -Name '$(cygpath -w "$json")' -Force"
       - if: github.event_name != 'pull_request'
         shell: cmd
-        run: python tools/select_tests.py ctest build --output-on-failure --timeout 120 --parallel 4 --output-log ctest.log --output-junit ctest.xml
+        run: python tools/select_tests.py ctest build --output-on-failure --timeout 120 --parallel ${{ runner.environment == 'self-hosted' && '1' || '4' }} --output-log ctest.log --output-junit ctest.xml
       - if: github.event_name != 'pull_request'
         run: python tools/check_skips.py build/ctest.xml --job windows
       - name: Write the test graph of main
