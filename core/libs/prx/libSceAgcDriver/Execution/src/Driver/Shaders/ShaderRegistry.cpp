@@ -1260,6 +1260,29 @@ std::shared_ptr<const PreparedShaderState::UserDataLink> LinkUserDataCallees(con
     return std::make_shared<const PreparedShaderState::UserDataLink>(std::move(link));
 }
 
+constexpr auto FailedPreparationRetry = std::chrono::seconds(60);
+
+struct FailedPreparations {
+    std::mutex mutex;
+    std::unordered_map<std::uint64_t, std::pair<std::chrono::steady_clock::time_point, std::string>> failures;
+};
+
+FailedPreparations& failedPreparations() {
+    static auto* failed = new FailedPreparations();
+    return *failed;
+}
+
+std::uint64_t preparationIdentity(const PreparedShaders* prepared, std::size_t codeOffset, std::span<const std::uint64_t> key, std::span<const std::uint32_t> code) {
+    std::uint64_t hash = 1469598103934665603ull;
+    const auto mix = [&](std::uint64_t value) { hash = (hash ^ value) * 1099511628211ull; };
+    mix(reinterpret_cast<std::uintptr_t>(prepared));
+    mix(codeOffset);
+    for (const auto word : key) mix(word);
+    mix(code.size());
+    for (const auto word : code) mix(word);
+    return hash;
+}
+
 }
 
 void PreparedShaderState::UserDataLink::AppendRegions(std::vector<ShaderRecompiler::MemoryRegion>& regions) const {
@@ -1753,20 +1776,37 @@ ShaderRecompiler::PreparedShaderInvocation InvocationFor(const ShaderSnapshot& s
             return std::move(*invocation);
         }
     }
-    NoteOwnPreparation(preparedAtUse);
-    ReportPreparedAtUse(snapshot, source);
-    std::shared_ptr<const ShaderRecompiler::SourceHandle> handle = deferPreparation ? PrepareInBackground(snapshot, codeOffset, source, key) : PrepareShaderWithDiagnostics(source);
-    invocationRequest = source;
-    invocationRequest.shader.code = ShaderRecompiler::GetPreparedCode(*handle);
-    auto invocation = ShaderRecompiler::PreparedShaderInvocation::TryCreate(invocationRequest, handle, key);
-    if (!invocation.has_value() && deferPreparation) {
-        handle = PrepareShaderWithDiagnostics(source);
-        invocationRequest.shader.code = ShaderRecompiler::GetPreparedCode(*handle);
-        invocation = ShaderRecompiler::PreparedShaderInvocation::TryCreate(invocationRequest, handle, key);
+    const auto identity = preparationIdentity(snapshot.prepared.get(), codeOffset, key, source.shader.code);
+    auto& failed = failedPreparations();
+    {
+        std::lock_guard failedLock(failed.mutex);
+        if (const auto found = failed.failures.find(identity); found != failed.failures.end()) {
+            if (std::chrono::steady_clock::now() - found->second.first < FailedPreparationRetry) throw std::runtime_error(found->second.second);
+            failed.failures.erase(found);
+        }
     }
-    if (!invocation.has_value()) throw std::runtime_error("AGC driver: an artifact prepared at use does not match its invocation");
-    snapshot.prepared->entries.push_back({codeOffset, std::move(handle)});
-    return std::move(*invocation);
+    try {
+        NoteOwnPreparation(preparedAtUse);
+        ReportPreparedAtUse(snapshot, source);
+        std::shared_ptr<const ShaderRecompiler::SourceHandle> handle = deferPreparation ? PrepareInBackground(snapshot, codeOffset, source, key) : PrepareShaderWithDiagnostics(source);
+        invocationRequest = source;
+        invocationRequest.shader.code = ShaderRecompiler::GetPreparedCode(*handle);
+        auto invocation = ShaderRecompiler::PreparedShaderInvocation::TryCreate(invocationRequest, handle, key);
+        if (!invocation.has_value() && deferPreparation) {
+            handle = PrepareShaderWithDiagnostics(source);
+            invocationRequest.shader.code = ShaderRecompiler::GetPreparedCode(*handle);
+            invocation = ShaderRecompiler::PreparedShaderInvocation::TryCreate(invocationRequest, handle, key);
+        }
+        if (!invocation.has_value()) throw std::runtime_error("AGC driver: an artifact prepared at use does not match its invocation");
+        snapshot.prepared->entries.push_back({codeOffset, std::move(handle)});
+        return std::move(*invocation);
+    } catch (const DrawCompilePending&) {
+        throw;
+    } catch (const std::exception& error) {
+        std::lock_guard failedLock(failed.mutex);
+        failed.failures[identity] = {std::chrono::steady_clock::now(), error.what()};
+        throw;
+    }
 }
 
 std::shared_ptr<const ShaderRecompiler::ResourceCapture> CaptureInvocation(ShaderMemory& memory, const ShaderSnapshot& snapshot, std::size_t codeOffset, const ShaderRecompiler::RecompileRequest& request, ShaderRecompiler::PreparedShaderInvocation& invocation, std::shared_ptr<const PreparedShaderState::UserDataLink>* linking) {
