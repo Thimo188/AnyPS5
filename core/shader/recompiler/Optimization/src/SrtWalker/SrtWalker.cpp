@@ -3,10 +3,21 @@
 #include "Optimization/SrtWalker/SrtEvaluator.hpp"
 #include "Optimization/SrtWalker/SrtPlanBuilder.hpp"
 #include "Optimization/SrtWalker/SrtRuntimeValidator.hpp"
+#include "prx/libc/include/HostThreadSlot.hpp"
 
 #include <stdexcept>
 
 namespace ShaderRecompiler {
+
+struct SrtEvaluatingBranchSlot {};
+
+bool SrtEvaluatingBranch() {
+    return HostThreadSlot<bool, SrtEvaluatingBranchSlot>::Get();
+}
+
+void SetSrtEvaluatingBranch(bool evaluating) {
+    HostThreadSlot<bool, SrtEvaluatingBranchSlot>::Set(evaluating);
+}
 
 void SrtWalker::BuildPlan(IrProgram& program) const {
     if (program.Resources().resourceTrackingComplete) {
@@ -29,7 +40,7 @@ void SrtWalker::EvaluateUniformValues(const IrResourcePlan& program, std::span<I
     clean.readMemory = runtime.readSpecializationMemory != nullptr ? runtime.readSpecializationMemory : +[](void*, std::uint64_t, std::uint32_t*) { return false; };
     Detail::Evaluator evaluator(program, clean);
     for (std::size_t i = 0; i < values.size(); ++i) {
-        if (!evaluator.Evaluate(values[i], results[i])) {
+        if (!evaluator.Evaluate(Detail::IrNode(values[i]), results[i])) {
             throw std::runtime_error("SrtWalker::EvaluateUniformValues failed to evaluate a uniform value");
         }
     }
