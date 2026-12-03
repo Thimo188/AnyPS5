@@ -1368,6 +1368,7 @@ struct SplitTableCallParts {
     std::vector<ShaderRecompiler::SplitTableCallProgram> programs;
     std::uint32_t vectorCount = 0;
     bool continuation = false;
+    bool repeats = false;
     std::vector<std::uint64_t> targets;
     std::mutex mutex;
     std::vector<std::shared_ptr<const ShaderRecompiler::SourceHandle>> handles;
@@ -1478,6 +1479,8 @@ std::shared_ptr<SplitTableCallParts> SplitTableCallPartsFor(const ShaderRecompil
     for (const auto& callee : callees) parts->targets.push_back(callee.target);
     parts->programs.push_back(std::move(built.entry));
     for (auto& callee : built.callees) parts->programs.push_back(std::move(callee));
+    parts->repeats = !built.repeat.code.empty();
+    if (parts->repeats) parts->programs.push_back(std::move(built.repeat));
     parts->programs.push_back(std::move(built.resume));
     parts->vectorCount = built.stateVectors;
     parts->handles.resize(parts->programs.size());
@@ -1493,6 +1496,11 @@ std::size_t SplitTableCallPartCount(const SplitTableCallParts& parts) {
 
 bool SplitTableCallContinues(const SplitTableCallParts& parts) {
     return parts.continuation;
+}
+
+std::optional<std::size_t> SplitTableCallRepeatPart(const SplitTableCallParts& parts) {
+    if (!parts.repeats) return std::nullopt;
+    return parts.programs.size() - 2u;
 }
 
 std::optional<std::size_t> SplitTableCallPartOf(const SplitTableCallParts& parts, std::uint64_t target) {
@@ -1517,6 +1525,7 @@ ShaderRecompiler::PreparedShaderInvocation SplitTableCallPartInvocation(SplitTab
     source.shader.code = parts.programs[part].code;
     source.context.splitState = parts.programs[part].plan;
     source.context.linkedCallFallbacks = {};
+    if (parts.programs[part].shared && source.context.compute.has_value()) source.context.compute->ldsSizeDwords = 0;
     std::shared_ptr<const ShaderRecompiler::SourceHandle> handle;
     {
         std::lock_guard lock(parts.mutex);

@@ -11,6 +11,7 @@
 #include <windows.h>
 #endif
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -18,6 +19,7 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -120,9 +122,14 @@ void Dispatch(std::uint64_t code, const std::vector<std::uint32_t>& userData) {
 
 int main(int argc, char** argv) {
     try {
-        Require(argc <= 2 && (argc == 1 || std::string_view(argv[1]) == "--cpu-rounds"), "usage: [--cpu-rounds]");
+        const std::string_view mode = argc == 2 ? argv[1] : "";
+        Require(argc <= 2 && (mode.empty() || mode == "--cpu-rounds" || mode == "--async"), "usage: [--cpu-rounds | --async]");
         setenv("APS5_SPLIT_TABLE_CALLS", "1", 1);
-        if (argc == 2) setenv("APS5_SPLIT_CPU_ROUNDS", "1", 1);
+        if (mode == "--cpu-rounds") setenv("APS5_SPLIT_CPU_ROUNDS", "1", 1);
+        if (mode == "--async") {
+            setenv("APS5_ASYNC_DRAW_COMPILE", "1", 1);
+            setenv("APS5_ASYNC_COMPUTE_WORDS", "1", 1);
+        }
         if (!OpenVulkanTestDevice()) return VulkanTestSkipped;
         auto* block = NewBlock();
         const auto caller = LoopCaller();
@@ -151,8 +158,25 @@ int main(int argc, char** argv) {
         const auto userBlock = Address(block + UserBlockOffset);
         userData[12] = static_cast<std::uint32_t>(userBlock);
         userData[13] = static_cast<std::uint32_t>(userBlock >> 32u);
-        Dispatch(Address(block + CallerOffset), userData);
-        AgcDriver::GuestMemory::Read(Address(output), std::as_writable_bytes(std::span(output, Lanes * Groups)));
+        const auto untouched = [&] {
+            for (std::uint32_t index = 0; index < Lanes * Groups; ++index) {
+                if (output[index] != 0xdeadbeefu) return false;
+            }
+            return true;
+        };
+        std::uint32_t skipped = 0;
+        for (std::uint32_t attempt = 0;; ++attempt) {
+            Dispatch(Address(block + CallerOffset), userData);
+            AgcDriver::GuestMemory::Read(Address(output), std::as_writable_bytes(std::span(output, Lanes * Groups)));
+            if (mode != "--async" || !untouched()) break;
+            ++skipped;
+            Require(attempt < 600u, "split table call driver: the dispatch was still skipped after 600 attempts");
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        if (mode == "--async") {
+            Require(skipped != 0u, "split table call driver: the first dispatch ran before its part pipelines were built");
+            std::printf("split table call driver: %u dispatches skipped while the part pipelines built\n", skipped);
+        }
         for (std::uint32_t index = 0; index < Lanes * Groups; ++index) {
             if (output[index] != Expected(input[index], index)) {
                 char text[160];
