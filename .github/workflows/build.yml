@@ -44,7 +44,7 @@ env:
 jobs:
   eligibility:
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
-    runs-on: ${{ github.repository == 'Thimo188/AnyPS5' && github.event_name != 'pull_request' && fromJSON('["self-hosted", "Windows", "X64", "anyps5-windows"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
@@ -346,7 +346,7 @@ jobs:
         run: |
           curl -sSfL -o "$RUNNER_TEMP/winlibs.zip" "https://github.com/brechtsanders/winlibs_mingw/releases/download/$WINLIBS_RELEASE/$WINLIBS_ZIP"
           echo "$WINLIBS_SHA256  $RUNNER_TEMP/winlibs.zip" | sha256sum -c -
-          7z x "$RUNNER_TEMP/winlibs.zip" -oC:/winlibs -y > /dev/null
+          7z x "$RUNNER_TEMP/winlibs.zip" -oC:/winlibs > /dev/null
       - if: runner.os == 'Windows'
         run: echo 'C:\winlibs\mingw64\bin' >> "$GITHUB_PATH"
       - if: ${{ matrix.architectures == 'x86_64' }}
@@ -767,7 +767,7 @@ jobs:
   windows:
     needs: eligibility
     if: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.eligibility.outputs.full == 'true') || (github.event_name == 'pull_request' && needs.eligibility.outputs.mingw-host-tests == 'true') }}
-    runs-on: ${{ github.repository == 'Thimo188/AnyPS5' && github.event_name != 'pull_request' && fromJSON('["self-hosted", "Windows", "X64", "anyps5-windows"]') || 'windows-latest' }}
+    runs-on: windows-latest
     timeout-minutes: 90
     env:
       WINLIBS_RELEASE: 15.2.0posix-14.0.0-ucrt-r7
@@ -849,24 +849,16 @@ jobs:
             exit 1
           fi
           echo "lavapipe json: $json"
-      - name: Verify the shared compiler on self-hosted runners
-        if: runner.environment == 'self-hosted'
-        run: |
-          test -x /c/winlibs/mingw64/bin/gcc.exe
-          expected=${WINLIBS_RELEASE%%posix*}
-          actual=$(/c/winlibs/mingw64/bin/gcc.exe -dumpfullversion)
-          if [ "$actual" != "$expected" ]; then echo "::error::Install WinLibs $WINLIBS_RELEASE before starting the runner pool (found GCC $actual)"; exit 1; fi
       - id: toolchain
-        if: runner.environment != 'self-hosted'
         uses: actions/cache@v6
         with:
           path: C:\winlibs
           key: ${{ env.WINLIBS_ZIP }}
-      - if: steps.toolchain.outputs.cache-hit != 'true' && runner.environment != 'self-hosted'
+      - if: steps.toolchain.outputs.cache-hit != 'true'
         run: |
           curl -sSfL -o "$RUNNER_TEMP/winlibs.zip" "https://github.com/brechtsanders/winlibs_mingw/releases/download/$WINLIBS_RELEASE/$WINLIBS_ZIP"
           echo "$WINLIBS_SHA256  $RUNNER_TEMP/winlibs.zip" | sha256sum -c -
-          7z x "$RUNNER_TEMP/winlibs.zip" -oC:/winlibs -y > /dev/null
+          7z x "$RUNNER_TEMP/winlibs.zip" -oC:/winlibs > /dev/null
       - run: echo 'C:\winlibs\mingw64\bin' >> "$GITHUB_PATH"
       - name: Build the Vulkan loader
         if: github.event_name != 'pull_request'
@@ -952,7 +944,7 @@ jobs:
       - id: build
         if: github.event_name != 'pull_request'
         shell: cmd
-        run: if exist build\select.ninja (if defined CMAKE_BUILD_PARALLEL_LEVEL (ninja -C build -f select.ninja -j %CMAKE_BUILD_PARALLEL_LEVEL% selected) else (ninja -C build -f select.ninja selected)) else (cmake --build build)
+        run: if exist build\select.ninja (ninja -C build -f select.ninja selected) else (cmake --build build)
       - name: List changed files for host-only test linking
         if: github.event_name == 'pull_request'
         env:
@@ -975,22 +967,16 @@ jobs:
         shell: cmd
         run: cmake --build build --target video_out_flip_tests video_out_mouse_tests video_out_dialog_input_tests
       - name: Register the lavapipe ICD for the video output tests
-        if: github.event_name != 'pull_request' && runner.environment != 'self-hosted'
+        if: github.event_name != 'pull_request'
         run: |
           json=$(find "$RUNNER_TEMP/mesa" -iname '*lvp*.json' | head -1)
           regkey='HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
           powershell -NoProfile -Command "New-Item -Path '$regkey' -Force | Out-Null; New-ItemProperty -Path '$regkey' -Name '$(cygpath -w "$json")' -PropertyType DWord -Value 0 -Force | Out-Null"
-      - name: Locate lavapipe for the self-hosted video output tests
-        if: github.event_name != 'pull_request' && runner.environment == 'self-hosted'
-        run: |
-          json=$(find "$RUNNER_TEMP/mesa" -iname '*lvp*.json' | head -1)
-          echo "LAVAPIPE_ICD=$(cygpath -w "$json")" >> "$GITHUB_ENV"
       - name: Run the video output tests
         if: github.event_name != 'pull_request'
         shell: cmd
-        run: ctest --test-dir build -R video_out --no-tests=error --output-on-failure --timeout 120 --parallel ${{ runner.environment == 'self-hosted' && '1' || '4' }} --output-log video_out.log --output-junit video_out.xml
+        run: ctest --test-dir build -R video_out --no-tests=error --output-on-failure --timeout 120 --parallel 4 --output-log video_out.log --output-junit video_out.xml
         env:
-          VK_DRIVER_FILES: ${{ runner.environment == 'self-hosted' && env.LAVAPIPE_ICD || '' }}
           ANYPS5_REQUIRE_VULKAN: 1
           ANYPS5_NO_SHADER_CACHE: 1
       - name: Check the video output skips
@@ -1006,13 +992,13 @@ jobs:
             video_out.log
           if-no-files-found: ignore
       - name: Unregister the lavapipe ICD
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && runner.environment != 'self-hosted' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         run: |
           json=$(find "$RUNNER_TEMP/mesa" -iname '*lvp*.json' | head -1)
           powershell -NoProfile -Command "Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers' -Name '$(cygpath -w "$json")' -Force"
       - if: github.event_name != 'pull_request'
         shell: cmd
-        run: python tools/select_tests.py ctest build --output-on-failure --timeout 120 --parallel ${{ runner.environment == 'self-hosted' && '1' || '4' }} --output-log ctest.log --output-junit ctest.xml
+        run: python tools/select_tests.py ctest build --output-on-failure --timeout 120 --parallel 4 --output-log ctest.log --output-junit ctest.xml
       - if: github.event_name != 'pull_request'
         run: python tools/check_skips.py build/ctest.xml --job windows
       - name: Write the test graph of main
