@@ -1,6 +1,13 @@
 #include "prx/libSceNpCppWebApi/include/Api.hpp"
 #include "prx/libc/include/general/VabiMacros.hpp"
 #include <array>
+#include <stdexcept>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -126,7 +133,104 @@ alignas(8) std::array<std::uint8_t, 0x300> Object;
 
 }
 
+class SplitPages {
+public:
+    SplitPages() {
+#ifdef _WIN32
+        SYSTEM_INFO info{};
+        GetSystemInfo(&info);
+        page = info.dwPageSize;
+        data = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, page * 2, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+        Require(data != nullptr);
+#else
+        const long size = sysconf(_SC_PAGESIZE);
+        Require(size > 0);
+        page = static_cast<std::size_t>(size);
+        data = static_cast<std::uint8_t*>(mmap(nullptr, page * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+        Require(data != MAP_FAILED);
+#endif
+        std::memset(data, 0, page * 2);
+    }
+    ~SplitPages() {
+#ifdef _WIN32
+        VirtualFree(data, 0, MEM_RELEASE);
+#else
+        munmap(data, page * 2);
+#endif
+    }
+    void ReadOnlyFirst() {
+#ifdef _WIN32
+        DWORD previous{};
+        Require(VirtualProtect(data, page, PAGE_READONLY, &previous) != 0);
+#else
+        Require(mprotect(data, page, PROT_READ) == 0);
+#endif
+    }
+    std::uint8_t* data = nullptr;
+    std::size_t page = 0;
+};
+
+template <typename Call>
+void RejectGuestAccess(Call call) {
+    bool rejected = false;
+    try {
+        call();
+    } catch (const std::exception&) {
+        rejected = true;
+    }
+    Require(rejected);
+}
+
+void CheckGuestPointerFailures() {
+    using Construct = void (APS5_VABI*)(IntrusivePtr*);
+    const Construct constructors[] = {
+        _ZN3sce2Np9CppWebApi6Common12IntrusivePtrINS1_14SessionManager2V149PostPlayerSessionsSessionIdInvitationsRequestBodyEEC1Ev,
+        _ZN3sce2Np9CppWebApi6Common12IntrusivePtrINS1_14SessionManager2V12ToEEC1Ev,
+        _ZN3sce2Np9CppWebApi6Common12IntrusivePtrINS1_14SessionManager2V150PostPlayerSessionsSessionIdInvitationsResponseBodyEEC1Ev,
+    };
+    for (const auto construct : constructors) {
+        IntrusivePtr empty{reinterpret_cast<void*>(0x1234), nullptr, nullptr};
+        construct(&empty);
+        Require(!empty.object && !empty.deleter && !empty.libContext);
+        SplitPages pages;
+        auto* readonly = reinterpret_cast<IntrusivePtr*>(pages.data);
+        *readonly = {reinterpret_cast<void*>(0x1234), nullptr, nullptr};
+        pages.ReadOnlyFirst();
+        RejectGuestAccess([&] { construct(readonly); });
+        Require(readonly->object == reinterpret_cast<void*>(0x1234));
+    }
+    const bool waits = true;
+    const std::uint32_t label = 7;
+    {
+        SplitPages pages;
+        auto* flag = pages.data + pages.page;
+        auto* model = flag - 0x7a;
+        pages.ReadOnlyFirst();
+        RejectGuestAccess([&] { _ZN3sce2Np9CppWebApi12Leaderboards2V122RecordScoreRequestBody15setWaitsForDataERKb(model, &waits); });
+        Require(*flag == 0 && flag[-1] == 0);
+    }
+    {
+        SplitPages pages;
+        auto* flag = pages.data + pages.page;
+        auto* model = flag - 0x48;
+        pages.ReadOnlyFirst();
+        RejectGuestAccess([&] { _ZN3sce2Np9CppWebApi12Leaderboards2V122RecordScoreRequestBody17setNpServiceLabelERKj(model, &label); });
+        Require(*flag == 0 && Read<std::uint32_t>(model, 0x44) == 0);
+    }
+    {
+        SplitPages pages;
+        pages.ReadOnlyFirst();
+        RejectGuestAccess([&] { _ZN3sce2Np9CppWebApi6Common18ResponseHeaderBaseC1Ev(reinterpret_cast<CommonResponseHeaderBase*>(pages.data)); });
+    }
+    alignas(8) std::array<std::uint8_t, 0x100> model{};
+    RejectGuestAccess([&] { _ZN3sce2Np9CppWebApi12Leaderboards2V122RecordScoreRequestBody15setWaitsForDataERKb(model.data(), reinterpret_cast<const bool*>(0x10)); });
+    RejectGuestAccess([&] { _ZN3sce2Np9CppWebApi12Leaderboards2V122RecordScoreRequestBody17setNpServiceLabelERKj(model.data(), reinterpret_cast<const std::uint32_t*>(0x10)); });
+    for (const auto byte : model) Require(byte == 0);
+    RejectGuestAccess([&] { _ZNK3sce2Np9CppWebApi6Common12IntrusivePtrINS2_6StringEE3getEv(reinterpret_cast<const IntrusivePtr*>(0x10)); });
+}
+
 int main() {
+    CheckGuestPointerFailures();
     CheckRankingRequest();
     Object.fill(0x5a);
     const auto* model = Object.data();
