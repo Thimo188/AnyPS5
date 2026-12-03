@@ -201,7 +201,7 @@ void VerifyTessellationInstancePatches() {
 }
 
 std::vector<std::uint8_t> Version63Bytes(std::vector<std::uint8_t> bytes) {
-    Require(bytes.size() > 16u && bytes[4] == 64u);
+    Require(bytes.size() > 16u && bytes[4] == 65u);
     const auto replay = ShaderRecompiler::RequestSerializer{}.Deserialize(EncodeBase64(bytes));
     Require(replay.request.context.splitState.empty());
     const std::size_t barycentrics = replay.request.graphics.has_value() && replay.request.graphics->emulateBarycentrics ? 1u : 0u;
@@ -796,7 +796,7 @@ int VerifyVersion56Compatibility() {
         version40[4] = 40u;
         const auto replay40 = serializer.Deserialize(EncodeBase64(version40));
         Require(!replay40.request.target.float32DenormPreserve && replay40.request.target.float32FlushToZero == !preserve);
-        for (const std::uint8_t unwritten : {58u, 59u, 60u, 61u, 65u}) {
+        for (const std::uint8_t unwritten : {58u, 59u, 60u, 61u, 66u}) {
             auto future = bytes;
             future[4] = unwritten;
             bool futureRejected = false;
@@ -1269,7 +1269,7 @@ void VerifySplitState() {
     request.context.splitState = state;
     const auto encoded = serializer.Serialize(request);
     auto bytes = DecodeBase64(encoded);
-    Require(bytes[4] == 64u);
+    Require(bytes[4] == 65u);
     const auto replay = serializer.Deserialize(encoded);
     Require(std::ranges::equal(replay.request.context.splitState, state));
     Require(serializer.Serialize(replay.request) == encoded);
@@ -1289,7 +1289,45 @@ void VerifySplitState() {
     Require(serializer.Deserialize(EncodeBase64(bytes)).request.context.splitState.empty());
 }
 
+void VerifyDitheredAlphaPixelOrder() {
+    const ShaderRecompiler::RequestSerializer serializer;
+    ShaderRecompiler::RecompileRequest request{};
+    request.context.pixel.emplace();
+    request.context.pixel->alphaToCoverage = true;
+    request.context.pixel->ditheredAlphaToCoverage = true;
+    const auto identity = DecodeBase64(serializer.Serialize(request));
+    for (const auto single : {false, true}) {
+        request.context.pixel->ditheredAlphaSamples = single ? 1u : 8u;
+        request.context.pixel->singleSampleDither = single ? ShaderRecompiler::SingleSampleDither::Rounded18701 : ShaderRecompiler::SingleSampleDither::None;
+        request.context.pixel->ditheredAlphaPixelOrder = 0x8du;
+        const auto encoded = serializer.Serialize(request);
+        const auto replay = serializer.Deserialize(encoded);
+        Require(replay.request.context.pixel->ditheredAlphaPixelOrder == 0x8du && replay.request.context.pixel->singleSampleDither == request.context.pixel->singleSampleDither);
+        Require(serializer.Serialize(replay.request) == encoded);
+        auto bytes = DecodeBase64(encoded);
+        Require(bytes.size() == identity.size() + 1u);
+        bytes[4] = 64u;
+        bool rejected = false;
+        try {
+            static_cast<void>(serializer.Deserialize(EncodeBase64(bytes)));
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        Require(rejected);
+    }
+    request.context.pixel->ditheredAlphaSamples = 2u;
+    request.context.pixel->singleSampleDither = ShaderRecompiler::SingleSampleDither::None;
+    bool rejected = false;
+    try {
+        static_cast<void>(serializer.Serialize(request));
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    Require(rejected);
+}
+
 int main() {
+    VerifyDitheredAlphaPixelOrder();
     VerifySplitState();
     VerifySingleSampleVersion63();
     VerifyTargetOptions();
