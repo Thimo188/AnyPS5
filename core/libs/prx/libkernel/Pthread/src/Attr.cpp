@@ -124,6 +124,7 @@ int APS5_VABI scePthreadAttrGet(Pthread thread, PthreadAttr* attr) {
     if (!live) return SCE_KERNEL_ERROR_ESRCH;
     handle->_stacksize = thread->stackSize;
     handle->stackAddress = thread->stackAddress;
+    handle->_guardsize = thread->guardSize;
     handle->_detachstate = thread->_detached ? DETACH_DETACHED : DETACH_JOINABLE;
     handle->_schedpriority = thread->priority.load(std::memory_order_relaxed);
     handle->_schedpolicy = thread->schedPolicy.load(std::memory_order_relaxed);

@@ -109,6 +109,7 @@ static constexpr int GUEST_EXPLICIT_SCHED = 0;
 static constexpr int GUEST_INHERIT_SCHED = 4;
 static constexpr int GUEST_SCOPE_PROCESS = 0;
 static constexpr int GUEST_SCOPE_SYSTEM = 2;
+static constexpr std::size_t GUEST_DEFAULT_GUARD_SIZE = 0x4000;
 
 inline int GuestCpuFromHost(unsigned hostCpu, KernelCpumask threadAffinity) {
     KernelCpumask mask = threadAffinity & DEFAULT_THREAD_AFFINITY;
@@ -127,7 +128,7 @@ struct PthreadAttrPrivate {
     bool _createSuspended = false;
     KernelCpumask _affinity = ~KernelCpumask{0};
     bool _affinityExplicit = false;
-    std::size_t _guardsize = 0x4000;
+    std::size_t _guardsize = GUEST_DEFAULT_GUARD_SIZE;
     int _solosched = 0;
     int _scope = GUEST_SCOPE_SYSTEM;
 };
@@ -153,6 +154,7 @@ struct PthreadPrivate {
     void* wakeEvent = nullptr;
     void* stackAddress = nullptr;
     std::size_t stackSize = 0;
+    std::size_t guardSize = GUEST_DEFAULT_GUARD_SIZE;
     std::atomic<int> waitCount{0};
     std::atomic<KernelCpumask> affinity{DEFAULT_THREAD_AFFINITY};
     std::atomic<bool> explicitAffinity{false};
