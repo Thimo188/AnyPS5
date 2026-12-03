@@ -136,6 +136,7 @@
 #include "prx/libSceNKWebKit/include/CrossOriginRequestExports.hpp"
 #include "prx/libSceNKWebKit/include/BlobDataFileReferenceExports.hpp"
 #include "prx/libSceNKWebKit/include/HtmlSpaceTrimExports.hpp"
+#include "prx/libSceNKWebKit/include/PalKillRingExports.hpp"
 #include "prx/libSceNKWebKit/include/WtfParkingLotExports.hpp"
 #include "prx/libSceNKWebKit/include/InspectorBindingTraitsExports.hpp"
 #include "prx/libSceNKWebKit/include/ProtectionSpaceCompareExports.hpp"

@@ -943,7 +943,6 @@ int APS5_VABI _ZN3JSC9constructEPNS_14JSGlobalObjectENS_7JSValueERKNS_8CallDataE
 int APS5_VABI _ZN3PAL13SleepDisablerD0Ev();
 void APS5_VABI _ZN3PAL8KillRing16setToYankedStateEv();
 void APS5_VABI _ZN3PAL8KillRing16startNewSequenceEv();
-int APS5_VABI _ZN3PAL8KillRing4yankEv();
 void APS5_VABI _ZN3PAL8KillRing6appendERKN3WTF6StringE();
 void APS5_VABI _ZN3PAL8KillRing7prependERKN3WTF6StringE();
 int APS5_VABI _ZN3WTF10AtomString16fromUTF8InternalEPKcS2_();
