@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cerrno>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
@@ -89,7 +90,7 @@ std::int64_t APS5_VABI PKImageEncode_WritePixels_nid_postfix(Jxr::ImageEncode*, 
 std::int64_t APS5_VABI PKImageEncode_Initialize_nid_postfix(Jxr::ImageEncode* encoder, Jxr::Stream* stream, void*, std::size_t) {
     Encoder(encoder, __func__);
     StoreField(encoder, offsetof(Jxr::ImageEncode, stream), stream, __func__);
-    const JxrGuestGuid format = JxrGuest_GUID_PKPixelFormatDontCare_nid_no_patch;
+    const JxrGuestGuid format = GUID_PKPixelFormatDontCare_nid_no_patch;
     StoreField(encoder, offsetof(Jxr::ImageEncode, pixelFormat), format, __func__);
     StoreField(encoder, offsetof(Jxr::ImageEncode, resolutionX), 96.0f, __func__);
     StoreField(encoder, offsetof(Jxr::ImageEncode, resolutionY), 96.0f, __func__);
@@ -112,15 +113,21 @@ std::int64_t APS5_VABI PKImageEncode_Release_nid_postfix(Jxr::ImageEncode** enco
     if (!stream) throw std::invalid_argument("PKImageEncode_Release requires an encoder with a stream");
     const auto close = LoadValue<decltype(Jxr::Stream::close)>(reinterpret_cast<const std::byte*>(stream) + offsetof(Jxr::Stream, close), __func__);
     if (!close) throw std::invalid_argument("PKImageEncode_Release requires an encoder with a stream");
+    Jxr::ImageEncode* cleared = nullptr;
+    const int savedErrno = errno;
+    const bool written = GuestPtr<Jxr::ImageEncode*>(encoder).CopyOut(cleared);
+    errno = savedErrno;
+    if (!written) throw std::invalid_argument("PKImageEncode_Release cannot clear the output");
+    const std::unique_ptr<Jxr::ImageEncode, decltype(&free_nid_postfix)> released(current, free_nid_postfix);
     Jxr::Stream* closing = stream;
     close(&closing);
-    StoreField(current, offsetof(Jxr::ImageEncode, stream), closing, __func__);
-    return PKFree_nid_postfix(reinterpret_cast<void**>(encoder));
+    return Success;
 }
 
 std::int64_t APS5_VABI PKImageEncode_Create_nid_postfix(Jxr::ImageEncode** encoder) {
     if (!encoder) throw std::invalid_argument("PKImageEncode_Create requires an output");
     auto* created = static_cast<Jxr::ImageEncode*>(calloc_nid_postfix(1, sizeof(Jxr::ImageEncode)));
+    std::unique_ptr<Jxr::ImageEncode, decltype(&free_nid_postfix)> owner(created, free_nid_postfix);
     const int savedErrno = errno;
     if (!created) {
         const bool cleared = GuestPtr<Jxr::ImageEncode*>(encoder).CopyOut(created);
@@ -144,10 +151,8 @@ std::int64_t APS5_VABI PKImageEncode_Create_nid_postfix(Jxr::ImageEncode** encod
     created->wmp = 0;
     const bool published = GuestPtr<Jxr::ImageEncode*>(encoder).CopyOut(created);
     errno = savedErrno;
-    if (!published) {
-        free_nid_postfix(created);
-        throw std::invalid_argument("PKImageEncode_Create cannot write the output");
-    }
+    if (!published) throw std::invalid_argument("PKImageEncode_Create cannot write the output");
+    owner.release();
     return Success;
 }
 

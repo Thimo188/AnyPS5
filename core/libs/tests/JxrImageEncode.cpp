@@ -11,6 +11,8 @@
 #include <source_location>
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <sys/mman.h>
 #endif
 
 namespace {
@@ -38,6 +40,37 @@ int liveBlocks = 0;
 int zeroedCallsBeforeFailure = -1;
 int closed = 0;
 std::int64_t positionResult = 0;
+bool throwAfterClose = false;
+void* protectedEncoder = nullptr;
+
+void* MapMemory(std::size_t bytes) {
+#ifdef _WIN32
+    void* memory = VirtualAlloc(nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    Require(memory != nullptr);
+#else
+    void* memory = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    Require(memory != MAP_FAILED);
+#endif
+    return memory;
+}
+
+void ReadOnly(void* memory, std::size_t bytes) {
+#ifdef _WIN32
+    DWORD previous = 0;
+    Require(VirtualProtect(memory, bytes, PAGE_READONLY, &previous) != 0);
+#else
+    Require(mprotect(memory, bytes, PROT_READ) == 0);
+#endif
+}
+
+void UnmapMemory(void* memory, std::size_t bytes) {
+#ifdef _WIN32
+    Require(VirtualFree(memory, 0, MEM_RELEASE) != 0);
+    (void)bytes;
+#else
+    Require(munmap(memory, bytes) == 0);
+#endif
+}
 
 void* APS5_VABI Allocate(std::size_t bytes) {
     ++liveBlocks;
@@ -46,6 +79,11 @@ void* APS5_VABI Allocate(std::size_t bytes) {
 
 void APS5_VABI Release(void* block) {
     if (block) --liveBlocks;
+    if (block && block == protectedEncoder) {
+        UnmapMemory(block, sizeof(Jxr::ImageEncode));
+        protectedEncoder = nullptr;
+        return;
+    }
     std::free(block);
 }
 
@@ -81,6 +119,8 @@ std::int64_t APS5_VABI GetPosition(Jxr::Stream*, std::size_t* position) {
 std::int64_t APS5_VABI CloseStream(Jxr::Stream** stream) {
     ++closed;
     *stream = nullptr;
+    if (protectedEncoder) ReadOnly(protectedEncoder, sizeof(Jxr::ImageEncode));
+    if (throwAfterClose) throw std::runtime_error("close callback failed after closing");
     return -7;
 }
 
@@ -158,6 +198,60 @@ int main() {
         encoder->stream = &stream;
         Require(liveBlocks == 1 && PKImageEncode_Release_nid_postfix(&encoder) == 0);
         Require(encoder == nullptr && closed == 1 && liveBlocks == 0);
+    }
+    {
+        auto* encoder = NewEncoder();
+        Jxr::Stream stream {};
+        stream.close = &CloseStream;
+        encoder->stream = &stream;
+        auto** slot = static_cast<Jxr::ImageEncode**>(MapMemory(sizeof(encoder)));
+        *slot = encoder;
+        ReadOnly(slot, sizeof(encoder));
+        const int before = closed;
+        bool rejected = false;
+        try {
+            PKImageEncode_Release_nid_postfix(slot);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        Require(rejected && closed == before && *slot == encoder && liveBlocks == 1);
+        UnmapMemory(slot, sizeof(encoder));
+        Require(PKImageEncode_Release_nid_postfix(&encoder) == 0 && !encoder && liveBlocks == 0);
+    }
+    {
+        protectedEncoder = MapMemory(sizeof(Jxr::ImageEncode));
+        auto* encoder = static_cast<Jxr::ImageEncode*>(protectedEncoder);
+        ++liveBlocks;
+        Jxr::Stream stream {};
+        stream.close = &CloseStream;
+        encoder->stream = &stream;
+        const int before = closed;
+        Require(PKImageEncode_Release_nid_postfix(&encoder) == 0);
+        Require(encoder == nullptr && protectedEncoder == nullptr && liveBlocks == 0 && closed == before + 1);
+    }
+    {
+        auto* encoder = NewEncoder();
+        Jxr::Stream stream {};
+        stream.close = &CloseStream;
+        encoder->stream = &stream;
+        throwAfterClose = true;
+        bool rejected = false;
+        try {
+            PKImageEncode_Release_nid_postfix(&encoder);
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        throwAfterClose = false;
+        Require(rejected && encoder == nullptr && liveBlocks == 0);
+    }
+    {
+        bool rejected = false;
+        try {
+            PKImageEncode_Create_nid_postfix(reinterpret_cast<Jxr::ImageEncode**>(0x10));
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        Require(rejected && liveBlocks == 0);
     }
     {
         auto* encoder = reinterpret_cast<Jxr::ImageEncode*>(1);
