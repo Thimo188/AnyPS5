@@ -109,32 +109,7 @@ public:
     Retained<URL> pendingAPIRequestURL;
     Retained<PageConfiguration> configuration;
 };
-class WebsiteDataStore : public ObjectOf<ObjectType::WebsiteDataStore> {
-public:
-    bool resourceLoadStatisticsEnabled = false;
-    bool resourceLoadStatisticsDebugMode = false;
-    std::vector<std::string> debugPrevalentResources;
-    bool blockThirdPartyCookies = false;
-    std::uint32_t thirdPartyCookieBlockingPolicy = 0;
-    bool downgradeReferrer = false;
-    std::map<std::string, std::string> firstPartyHostCNAMEDomains;
-    std::vector<std::string> thirdPartyCNAMEDomains;
-    std::vector<std::string> sameSiteStrictCookiesHosts;
-    bool firstPartyWebsiteDataRemovalMode = false;
-    double minimumTimeBetweenDataRecordsRemoval = 0.0;
-    bool notifyPagesWhenDataRecordsWereScanned = false;
-    std::unordered_set<std::string> prevalentResourceHosts;
-    unsigned pruneEntriesDownTo = 0;
-    bool shouldClassifyResourcesBeforeDataRecordsRemoval = false;
-    std::set<std::pair<std::string, std::string>> subframeUnderTopFrameOriginPairs;
-    std::set<std::pair<std::string, std::string>> subresourceUnderTopFrameOriginPairs;
-    std::set<std::pair<std::string, std::string>> subresourceUniqueRedirectFromPairs;
-    std::set<std::pair<std::string, std::string>> subresourceUniqueRedirectToPairs;
-    double timeToLiveUserInteraction = 0.0;
-    std::set<std::pair<std::string, std::string>> topFrameUniqueRedirectFromPairs;
-    std::set<std::pair<std::string, std::string>> topFrameUniqueRedirectToPairs;
-    std::unordered_set<std::string> veryPrevalentResourceHosts;
-};
+class HTTPCookieStore final : public ObjectOf<ObjectType::HTTPCookieStore> {};
 inline Page* MutablePage(const void* pageRef, const char* function) {
     auto* page = Cast<Page>(pageRef, function);
     if (page->isSuspended) throw std::logic_error(std::string(function) + ": WKPageRef API called on a suspended page");
@@ -247,6 +222,41 @@ public:
     bool networkCacheSpeculativeValidationEnabled = false;
     bool testingSessionEnabled = false;
     bool staleWhileRevalidateEnabled = true;
+};
+
+class WebsiteDataStore final : public ObjectOf<ObjectType::WebsiteDataStore> {
+public:
+    WebsiteDataStore()
+        : configuration(Make<WebsiteDataStoreConfiguration>()),
+          cookieStore(Make<HTTPCookieStore>()) {}
+    explicit WebsiteDataStore(Retained<WebsiteDataStoreConfiguration> config)
+        : configuration(std::move(config)), cookieStore(Make<HTTPCookieStore>()) {}
+
+    Retained<WebsiteDataStoreConfiguration> configuration;
+    Retained<HTTPCookieStore> cookieStore;
+    bool resourceLoadStatisticsEnabled = false;
+    bool resourceLoadStatisticsDebugMode = false;
+    std::vector<std::string> debugPrevalentResources;
+    bool blockThirdPartyCookies = false;
+    std::uint32_t thirdPartyCookieBlockingPolicy = 0;
+    bool downgradeReferrer = false;
+    std::map<std::string, std::string> firstPartyHostCNAMEDomains;
+    std::vector<std::string> thirdPartyCNAMEDomains;
+    std::vector<std::string> sameSiteStrictCookiesHosts;
+    bool firstPartyWebsiteDataRemovalMode = false;
+    double minimumTimeBetweenDataRecordsRemoval = 0.0;
+    bool notifyPagesWhenDataRecordsWereScanned = false;
+    std::unordered_set<std::string> prevalentResourceHosts;
+    unsigned pruneEntriesDownTo = 0;
+    bool shouldClassifyResourcesBeforeDataRecordsRemoval = false;
+    std::set<std::pair<std::string, std::string>> subframeUnderTopFrameOriginPairs;
+    std::set<std::pair<std::string, std::string>> subresourceUnderTopFrameOriginPairs;
+    std::set<std::pair<std::string, std::string>> subresourceUniqueRedirectFromPairs;
+    std::set<std::pair<std::string, std::string>> subresourceUniqueRedirectToPairs;
+    double timeToLiveUserInteraction = 0.0;
+    std::set<std::pair<std::string, std::string>> topFrameUniqueRedirectFromPairs;
+    std::set<std::pair<std::string, std::string>> topFrameUniqueRedirectToPairs;
+    std::unordered_set<std::string> veryPrevalentResourceHosts;
 };
 
 class WebsitePolicies final : public ObjectOf<ObjectType::WebsitePolicies> {
