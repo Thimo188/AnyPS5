@@ -151,11 +151,22 @@ void TestRejectedArguments() {
     Require(sceAmprAprCommandBufferConstructor(nullptr, &gatherState, &scatterState) == invalidArgument);
     Require(sceAmprAprCommandBufferConstructor(&recorder.buffer, nullptr, &scatterState) == invalidArgument);
     Require(sceAmprAprCommandBufferConstructor(&recorder.buffer, &gatherState, nullptr) == invalidArgument);
-    Require(sceAmprCommandBufferConstructor(reinterpret_cast<Apr::CommandBufferObject*>(0x10)) == invalidPointer);
+    auto* const badBuffer = reinterpret_cast<Apr::CommandBufferObject*>(0x10);
+    Require(sceAmprCommandBufferConstructor(badBuffer) == invalidPointer);
+    Require(sceAmprAprCommandBufferConstructor(badBuffer, &gatherState, &scatterState) == invalidPointer);
     Require(sceAmprAprCommandBufferConstructor(&recorder.buffer, reinterpret_cast<std::uint64_t*>(0x10), &scatterState) == invalidPointer);
     Require(sceAmprAprCommandBufferConstructor(&recorder.buffer, &gatherState, reinterpret_cast<std::uint64_t*>(0x10)) == invalidPointer);
+    Require(sceAmprAprCommandBufferMapEnd(badBuffer) == invalidPointer);
+    Require(sceAmprAprCommandBufferReadFileGather(badBuffer, &gatherState, &scatterState, 4096, 0) == invalidPointer);
+    Require(sceAmprAprCommandBufferResetGatherScatterState(badBuffer) == invalidPointer);
+    Require(sceAmprCommandBufferConstructNop(badBuffer, 0, nullptr, 0, nullptr) == invalidPointer);
+    Require(sceAmprCommandBufferNop(badBuffer, 1) == invalidPointer);
+    Require(sceAmprCommandBufferNopWithData(badBuffer, 0, nullptr) == invalidPointer);
     Require(sceAmprCommandBufferReset(nullptr) == invalidArgument);
-    Require(sceAmprCommandBufferReset(reinterpret_cast<Apr::CommandBufferObject*>(0x10)) == invalidPointer);
+    Require(sceAmprCommandBufferReset(badBuffer) == invalidPointer);
+    Require(sceAmprAmmCommandBufferUnmap(badBuffer, 0x10000, 0x10000) == invalidPointer);
+    Require(sceAmprAmmCommandBufferRemapIntoPrt(badBuffer, 0x10000, 0x20000, 0x10000, 0, 0) == invalidPointer);
+    Require(sceAmprAmmCommandBufferUnmapToPrt(badBuffer, 0x10000, 0x10000) == invalidPointer);
     Require(sceAmprCommandBufferSetBuffer(nullptr, memory.data(), memory.size()) == invalidArgument);
     alignas(8) std::uint64_t target = 0;
     Require(sceAmprCommandBufferWriteAddress_04_00(nullptr, &target, 0x1122334455667788ull, 0) == invalidArgument);
@@ -2285,7 +2296,26 @@ static void TestGuestPointerAndErrnoPreservation() {
     Require(sceAmprCommandBufferDestructor(&buffer) == 0);
 }
 
+void TestHostEncodedState() {
+    Recorder recorder(8);
+    Require((recorder.buffer.recording & Apr::HostEncoded) == 0);
+    Require(sceAmprCommandBufferPopMarker(&recorder.buffer) == 0);
+    Require((recorder.buffer.recording & Apr::HostEncoded) != 0);
+    Require(sceAmprCommandBufferReset(&recorder.buffer) == 0);
+    Require((recorder.buffer.recording & Apr::HostEncoded) == 0);
+    Require(recorder.Offset() == 0 && recorder.Commands() == 0);
+    Require(sceAmprCommandBufferPushMarker(&recorder.buffer, "expanded host marker") == 0);
+    Require((recorder.buffer.recording & Apr::HostEncoded) != 0);
+    Require(recorder.buffer.base != recorder.memory.data());
+    Require(sceAmprCommandBufferGetBufferBaseAddress(&recorder.buffer) == recorder.memory.data());
+    Require(sceAmprAprCommandBufferConstructor(&recorder.buffer, &recorder.gatherState, &recorder.scatterState) == 0);
+    Require((recorder.buffer.recording & Apr::HostEncoded) == 0);
+    Require(recorder.buffer.base == recorder.memory.data() && recorder.buffer.size == 8);
+    ReleaseRecorderBuffer(recorder);
+}
+
 int main() {
+    TestHostEncodedState();
     TestRecording("frame");
     TestRecording("");
     TestRecording("1234567");
