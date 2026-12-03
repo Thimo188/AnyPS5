@@ -10,6 +10,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <condition_variable>
+#include <exception>
+#include "prx/libc/include/RunReport.hpp"
+#include <filesystem>
+#include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -18,8 +24,17 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
+
+namespace AgcDriver {
+class TraceThread;
+}
+
+extern "C" bool AgcDriverTraceRecording_nid_postfix();
+extern "C" AgcDriver::TraceThread* AgcDriverTraceThread_nid_postfix();
+extern "C" void AgcDriverTraceCount_nid_postfix(const char* scope);
 
 namespace AgcDriver {
 
@@ -30,7 +45,32 @@ public:
     using Clock = std::chrono::steady_clock;
     enum class Edge { None, Open, Close };
 
-    static std::optional<TraceWindow> Parse(const char* frames, const char* seconds) {
+    static bool TriggerConfigured() {
+#ifdef _WIN32
+        return _wgetenv(L"APS5_TRACE_TRIGGER_FILE") != nullptr;
+#else
+        return std::getenv("APS5_TRACE_TRIGGER_FILE") != nullptr;
+#endif
+    }
+
+    static std::optional<TraceWindow> FromEnvironment() {
+        auto window = Parse(std::getenv("APS5_TRACE_FRAMES"), std::getenv("APS5_TRACE_SECONDS"));
+#ifdef _WIN32
+        const auto* trigger = _wgetenv(L"APS5_TRACE_TRIGGER_FILE");
+#else
+        const auto* trigger = std::getenv("APS5_TRACE_TRIGGER_FILE");
+#endif
+        if (trigger != nullptr) {
+            if (trigger[0] == 0 || !window)
+                throw std::invalid_argument("APS5_TRACE_TRIGGER_FILE requires a nonempty path and APS5_TRACE_FRAMES or APS5_TRACE_SECONDS");
+            window->trigger = std::filesystem::path(trigger);
+        }
+        return window;
+    }
+
+    static std::optional<TraceWindow> Parse(const char* frames, const char* seconds, const char* trigger = nullptr) {
+        if (trigger != nullptr && (trigger[0] == '\0' || (frames == nullptr && seconds == nullptr)))
+            throw std::invalid_argument("APS5_TRACE_TRIGGER_FILE requires a nonempty path and APS5_TRACE_FRAMES or APS5_TRACE_SECONDS");
         if (frames == nullptr && seconds == nullptr) return std::nullopt;
         if (frames != nullptr && seconds != nullptr) throw std::invalid_argument("APS5_TRACE_FRAMES and APS5_TRACE_SECONDS cannot be set together");
         const std::string_view name = frames != nullptr ? "APS5_TRACE_FRAMES" : "APS5_TRACE_SECONDS";
@@ -40,13 +80,24 @@ public:
         std::uint64_t length = 0;
         if (colon == std::string_view::npos || !number(text.substr(0, colon), start) || !number(text.substr(colon + 1), length) || length == 0)
             throw std::invalid_argument(std::string(name) + "=" + std::string(text) + " is not <start>:<length> with a length above 0");
-        return TraceWindow(frames != nullptr, start, length);
+        return TraceWindow(frames != nullptr, start, length, trigger);
     }
 
     Edge Present(std::uint64_t present, Clock::duration elapsed) {
         if (state == State::Closed) return Edge::None;
         if (state == State::Waiting) {
             if (frames ? present < start : wholeSeconds(elapsed) < start) return Edge::None;
+            if (trigger) {
+                if (elapsed < nextTriggerCheck) return Edge::None;
+                nextTriggerCheck = elapsed + std::chrono::milliseconds(250);
+                std::error_code error;
+                const auto status = std::filesystem::status(*trigger, error);
+                if (error && error != std::errc::no_such_file_or_directory)
+                    throw std::filesystem::filesystem_error("APS5_TRACE_TRIGGER_FILE", *trigger, error);
+                if (!std::filesystem::exists(status)) return Edge::None;
+                if (!std::filesystem::is_regular_file(status))
+                    throw std::invalid_argument("APS5_TRACE_TRIGGER_FILE is not a regular file");
+            }
             state = State::Open;
             openedPresent = present;
             openedAt = elapsed;
@@ -64,7 +115,9 @@ public:
 private:
     enum class State { Waiting, Open, Closed };
 
-    TraceWindow(bool frames, std::uint64_t start, std::uint64_t length) : frames(frames), start(start), length(length) {}
+    TraceWindow(bool frames, std::uint64_t start, std::uint64_t length, const char* trigger) : frames(frames), start(start), length(length) {
+        if (trigger != nullptr) this->trigger = std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(trigger)));
+    }
 
     static bool number(std::string_view text, std::uint64_t& value) {
         const auto end = text.data() + text.size();
@@ -82,19 +135,74 @@ private:
     State state = State::Waiting;
     std::uint64_t openedPresent = 0;
     Clock::duration openedAt{};
+    std::optional<std::filesystem::path> trigger;
+    Clock::duration nextTriggerCheck{};
 };
+
+class TraceInterval {
+public:
+    using Clock = std::chrono::steady_clock;
+
+    static std::optional<TraceInterval> Parse(const char* seconds) {
+        if (seconds == nullptr) return std::nullopt;
+        const std::string_view text = seconds;
+        std::uint64_t length = 0;
+        const auto end = text.data() + text.size();
+        const auto [last, error] = std::from_chars(text.data(), end, length);
+        if (text.empty() || error != std::errc{} || last != end || length == 0 || length > 31536000)
+            throw std::invalid_argument("APS5_TRACE_SUMMARY_EVERY=" + std::string(text) + " is not a whole number of seconds above 0");
+        return TraceInterval(length);
+    }
+
+    bool Due(Clock::duration elapsed) const {
+        return elapsed - begun >= std::chrono::seconds(length);
+    }
+
+    void Restart(Clock::duration elapsed) {
+        begun = elapsed;
+    }
+
+    Clock::duration Begun() const {
+        return begun;
+    }
+
+    std::string Describe() const {
+        return "summary_every " + std::to_string(length);
+    }
+
+private:
+    explicit TraceInterval(std::uint64_t length) : length(length) {}
+
+    std::uint64_t length;
+    Clock::duration begun{};
+};
+
+inline thread_local std::uint64_t TraceBatchTag = 0;
 
 class TraceThread {
 public:
     using Clock = std::chrono::steady_clock;
     static constexpr std::size_t DefaultCapacity = 262144;
+    static constexpr std::size_t MaximumCapacity = 4194304;
     static constexpr Clock::duration MinimumSlice = std::chrono::microseconds(20);
+
+    static std::size_t ParseCapacity(const char* events) {
+        if (events == nullptr) return DefaultCapacity;
+        const std::string_view text = events;
+        std::size_t capacity = 0;
+        const auto end = text.data() + text.size();
+        const auto [last, error] = std::from_chars(text.data(), end, capacity);
+        if (text.empty() || error != std::errc{} || last != end || capacity == 0 || capacity > MaximumCapacity)
+            throw std::invalid_argument("APS5_TRACE_EVENTS=" + std::string(text) + " is not a whole number from 1 through " + std::to_string(MaximumCapacity));
+        return capacity;
+    }
 
     struct Slice {
         const char* scope;
         const char* stage;
         Clock::time_point begin;
         Clock::duration length;
+        std::uint64_t batch = 0;
     };
 
     struct Total {
@@ -109,10 +217,15 @@ public:
         std::span<const Slice> slices;
         std::vector<Total> totals;
         bool dropped = false;
+        std::uint64_t eventsLost = 0;
+        std::optional<Clock::time_point> eventsFullAt;
+        bool totalsFull = false;
     };
 
-    TraceThread(std::string name, const std::atomic<std::uint64_t>& presents, std::size_t capacity = DefaultCapacity)
-        : name(std::move(name)), presents(presents), slices(std::make_unique<Slice[]>(capacity)), capacity(capacity) {}
+    inline static const std::atomic<bool> AlwaysBuffering{true};
+
+    TraceThread(std::string name, const std::atomic<std::uint64_t>& presents, std::size_t capacity = DefaultCapacity, const std::atomic<bool>& buffering = AlwaysBuffering)
+        : name(std::move(name)), presents(presents), buffering(buffering), slices(std::make_unique<Slice[]>(capacity)), capacity(capacity) {}
 
     TraceThread(const TraceThread&) = delete;
     TraceThread& operator=(const TraceThread&) = delete;
@@ -120,6 +233,7 @@ public:
     void Add(const char* scope, const char* stage, Clock::time_point begin, Clock::time_point end) {
         const auto length = end - begin;
         account(scope, stage, length);
+        if (!buffering.load(std::memory_order_relaxed)) return;
         const auto present = presents.load(std::memory_order_relaxed);
         if (!sampled || present != sampledPresent) {
             if (sampled) append({nullptr, nullptr, sampleBegin, folded});
@@ -129,7 +243,11 @@ public:
             folded = {};
         }
         if (length < MinimumSlice) folded += length;
-        else append({scope, stage, begin, length});
+        else append({scope, stage, begin, length, TraceBatchTag});
+    }
+
+    void Count(const char* scope, std::uint64_t amount = 1) {
+        if (amount != 0) account(scope, nullptr, {}, amount);
     }
 
     Snapshot Collect() const {
@@ -139,7 +257,10 @@ public:
             if (scope == nullptr) continue;
             snapshot.totals.push_back({scope, entry.stage.load(std::memory_order_relaxed), Clock::duration(entry.length.load(std::memory_order_relaxed)), entry.count.load(std::memory_order_relaxed)});
         }
-        snapshot.dropped = dropped.load(std::memory_order_relaxed);
+        snapshot.eventsLost = lost.load(std::memory_order_acquire);
+        if (snapshot.eventsLost != 0) snapshot.eventsFullAt = Clock::time_point(Clock::duration(firstLost.load(std::memory_order_relaxed)));
+        snapshot.totalsFull = totalsFull.load(std::memory_order_relaxed);
+        snapshot.dropped = snapshot.eventsLost != 0 || snapshot.totalsFull;
         return snapshot;
     }
 
@@ -154,14 +275,16 @@ private:
     void append(const Slice& slice) {
         const auto index = used.load(std::memory_order_relaxed);
         if (index == capacity) {
-            dropped.store(true, std::memory_order_relaxed);
+            const auto count = lost.load(std::memory_order_relaxed);
+            if (count == 0) firstLost.store(slice.begin.time_since_epoch().count(), std::memory_order_relaxed);
+            lost.store(count + 1, std::memory_order_release);
             return;
         }
         slices[index] = slice;
         used.store(index + 1, std::memory_order_release);
     }
 
-    void account(const char* scope, const char* stage, Clock::duration length) {
+    void account(const char* scope, const char* stage, Clock::duration length, std::uint64_t amount = 1) {
         const auto key = reinterpret_cast<std::uintptr_t>(scope) ^ (reinterpret_cast<std::uintptr_t>(stage) >> 3);
         const auto hash = static_cast<std::size_t>((static_cast<std::uint64_t>(key) * 0x9e3779b97f4a7c15ull) >> 55);
         for (std::size_t probe = 0; probe < entries.size(); ++probe) {
@@ -174,23 +297,38 @@ private:
                 continue;
             }
             entry.length.store(entry.length.load(std::memory_order_relaxed) + length.count(), std::memory_order_relaxed);
-            entry.count.store(entry.count.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+            entry.count.store(entry.count.load(std::memory_order_relaxed) + amount, std::memory_order_relaxed);
             return;
         }
-        dropped.store(true, std::memory_order_relaxed);
+        totalsFull.store(true, std::memory_order_relaxed);
     }
 
     const std::string name;
     const std::atomic<std::uint64_t>& presents;
+    const std::atomic<bool>& buffering;
     const std::unique_ptr<Slice[]> slices;
     const std::size_t capacity;
     std::atomic<std::size_t> used{0};
-    std::atomic<bool> dropped{false};
+    std::atomic<std::uint64_t> lost{0};
+    std::atomic<Clock::rep> firstLost{0};
+    std::atomic<bool> totalsFull{false};
     std::array<Entry, 512> entries;
     bool sampled = false;
     std::uint64_t sampledPresent = 0;
     Clock::time_point sampleBegin{};
     Clock::duration folded{};
+};
+
+struct TraceHost {
+    std::string cpu;
+    std::uint32_t threads = 0;
+    std::uint64_t memoryMiB = 0;
+};
+
+struct TraceTitle {
+    std::string id;
+    std::string name;
+    std::string contentVersion;
 };
 
 struct TraceSummary {
@@ -205,13 +343,145 @@ struct TraceSummary {
     std::string window;
     std::uint64_t firstPresent = 0;
     double gpuBusyMs = 0;
+    std::uint64_t ownedDrawUnbound = 0;
     std::string trace;
+    std::optional<std::pair<double, double>> interval;
+    std::optional<TraceHost> host;
+    std::optional<TraceTitle> title;
+};
+
+struct TraceBenchInterval {
+    double startS = 0;
+    double endS = 0;
+    std::uint64_t firstPresent = 0;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    double gpuBusyMs = 0;
+    std::vector<std::uint32_t> frameUs;
+};
+
+using TraceBenchIntervals = std::vector<std::shared_ptr<const TraceBenchInterval>>;
+
+class TraceBench {
+public:
+    static constexpr std::size_t MaximumIntervals = 240;
+
+    static void Keep(TraceBenchIntervals& kept, std::shared_ptr<const TraceBenchInterval> interval, std::uint64_t& dropped) {
+        kept.push_back(std::move(interval));
+        if (kept.size() <= MaximumIntervals) return;
+        const auto excess = kept.size() - MaximumIntervals;
+        kept.erase(kept.begin(), kept.begin() + static_cast<std::ptrdiff_t>(excess));
+        dropped += excess;
+    }
+
+    static bool Parse(const char* bench, bool summaryEvery) {
+        if (bench == nullptr) return false;
+        if (std::string_view(bench) != "1") throw std::invalid_argument("APS5_TRACE_BENCH=" + std::string(bench) + " is not 1");
+        if (!summaryEvery) throw std::invalid_argument("APS5_TRACE_BENCH=1 needs APS5_TRACE_SUMMARY_EVERY");
+        return true;
+    }
+};
+
+struct TraceBenchSnapshot {
+    TraceSummary summary;
+    TraceBenchIntervals intervals;
+    std::uint64_t dropped = 0;
+};
+
+class TraceBenchWriter {
+public:
+    explicit TraceBenchWriter(std::function<void(const TraceBenchSnapshot&)> writer) : writer(std::move(writer)) {
+        if (!this->writer) throw std::invalid_argument("invalid benchmark writer");
+        worker = std::thread([this] { run(); });
+    }
+
+    TraceBenchWriter(const TraceBenchWriter&) = delete;
+    TraceBenchWriter& operator=(const TraceBenchWriter&) = delete;
+
+    ~TraceBenchWriter() {
+        Stop();
+    }
+
+    void Stop() {
+        std::lock_guard stopLock(stopMutex);
+        {
+            std::lock_guard lock(mutex);
+            stopping = true;
+        }
+        changed.notify_one();
+        if (worker.joinable()) worker.join();
+    }
+
+    void Write(TraceBenchSnapshot snapshot) {
+        {
+            std::lock_guard lock(mutex);
+            if (failure) std::rethrow_exception(failure);
+            if (stopping) throw std::runtime_error("benchmark writer is stopping");
+            if (pending) ++superseded;
+            pending = std::move(snapshot);
+        }
+        changed.notify_one();
+    }
+
+    void Flush() {
+        std::unique_lock lock(mutex);
+        idle.wait(lock, [&] { return failure || (!pending && !writing); });
+        if (failure) std::rethrow_exception(failure);
+    }
+
+    std::uint64_t Superseded() {
+        std::lock_guard lock(mutex);
+        return superseded;
+    }
+
+private:
+    void run() noexcept {
+        try {
+            for (;;) {
+                TraceBenchSnapshot snapshot;
+                {
+                    std::unique_lock lock(mutex);
+                    changed.wait(lock, [&] { return stopping || pending.has_value(); });
+                    if (!pending) return;
+                    snapshot = std::move(*pending);
+                    pending.reset();
+                    writing = true;
+                }
+                writer(snapshot);
+                {
+                    std::lock_guard lock(mutex);
+                    writing = false;
+                }
+                idle.notify_all();
+            }
+        } catch (...) {
+            {
+                std::lock_guard lock(mutex);
+                failure = std::current_exception();
+                writing = false;
+            }
+            idle.notify_all();
+        }
+    }
+
+    std::function<void(const TraceBenchSnapshot&)> writer;
+    std::mutex stopMutex;
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::condition_variable idle;
+    std::optional<TraceBenchSnapshot> pending;
+    std::uint64_t superseded = 0;
+    bool writing = false;
+    bool stopping = false;
+    std::exception_ptr failure;
+    std::thread worker;
 };
 
 struct TraceGpuRange {
     const char* name;
     double beginNs;
     double endNs;
+    std::uint64_t batch = 0;
 };
 
 struct TraceClockSample {
@@ -219,28 +489,75 @@ struct TraceClockSample {
     std::chrono::steady_clock::time_point cpu{};
 };
 
+class TraceCapture {
+public:
+    TraceCapture() = default;
+    TraceCapture(const TraceCapture&) = delete;
+    TraceCapture& operator=(const TraceCapture&) = delete;
+
+    void Add(TraceThread::Snapshot snapshot) {
+        slices.emplace_back(snapshot.slices.begin(), snapshot.slices.end());
+        for (auto& slice : slices.back()) {
+            slice.scope = own(slice.scope);
+            slice.stage = own(slice.stage);
+        }
+        for (auto& total : snapshot.totals) {
+            total.scope = own(total.scope);
+            total.stage = own(total.stage);
+        }
+        snapshot.slices = slices.back();
+        threads.push_back(std::move(snapshot));
+    }
+
+    TraceSummary summary;
+    std::vector<TraceThread::Clock::time_point> presents;
+    std::vector<TraceThread::Snapshot> threads;
+    std::uint64_t process = 0;
+    std::size_t presenter = 0;
+
+private:
+    const char* own(const char* text) {
+        return text != nullptr ? labels.try_emplace(text, text).first->second.c_str() : nullptr;
+    }
+
+    std::vector<std::vector<TraceThread::Slice>> slices;
+    std::map<const char*, std::string> labels;
+};
+
 class TraceFormat {
 public:
     using Clock = std::chrono::steady_clock;
-    static constexpr std::array<std::string_view, 5> WorkerBusyScopes{"Driver.Packet", "Driver.Suspend", "Driver.EndSubmission", "Driver.Rewind", "Driver.Completion"};
+    static constexpr std::array<std::string_view, 6> WorkerBusyScopes{"Driver.Packet", "Driver.Suspend", "Driver.EndSubmission", "Driver.Rewind", "Driver.Completion", "Driver.FinisherDrain"};
     static constexpr std::string_view WorkerWaitScope = "Driver.WorkerWait";
     static constexpr std::string_view WorkerPrefix = "queue worker ";
     static constexpr std::size_t TopPhases = 8;
 
     static void AppendString(std::string& output, std::string_view text) {
         output += '"';
-        for (const char character : text) {
+        std::size_t index = 0;
+        while (index < text.size()) {
+            const char character = text[index];
             const auto byte = static_cast<unsigned char>(character);
             if (character == '"' || character == '\\') {
                 output += '\\';
                 output += character;
-            } else if (byte < 0x20 || byte >= 0x7f) {
+            } else if (byte >= 0x80) {
+                if (const auto length = utf8SequenceLength(text, index); length != 0) {
+                    output.append(text.substr(index, length));
+                    index += length;
+                    continue;
+                }
+                char escaped[8];
+                std::snprintf(escaped, sizeof escaped, "\\u%04x", static_cast<unsigned>(byte));
+                output += escaped;
+            } else if (byte < 0x20 || byte == 0x7f) {
                 char escaped[8];
                 std::snprintf(escaped, sizeof escaped, "\\u%04x", static_cast<unsigned>(byte));
                 output += escaped;
             } else {
                 output += character;
             }
+            ++index;
         }
         output += '"';
     }
@@ -274,15 +591,20 @@ public:
             std::stable_sort(slices.begin(), slices.end(), [](const auto& a, const auto& b) { return a.begin != b.begin ? a.begin < b.begin : a.length > b.length; });
             const auto folded = thread.name + " folded";
             for (const auto& slice : slices) {
-                char text[64];
+                char text[112];
                 if (slice.scope == nullptr) {
                     event(folded, "C", slice.begin, tid);
                     std::snprintf(text, sizeof text, ",\"args\":{\"ms\":%.3f}}", milliseconds(slice.length));
                 } else {
                     event(Name(slice.scope, slice.stage), "X", slice.begin, tid);
-                    std::snprintf(text, sizeof text, ",\"dur\":%.3f}", microseconds(slice.length));
+                    if (slice.batch != 0) std::snprintf(text, sizeof text, ",\"dur\":%.3f,\"args\":{\"batch\":%llu}}", microseconds(slice.length), static_cast<unsigned long long>(slice.batch));
+                    else std::snprintf(text, sizeof text, ",\"dur\":%.3f}", microseconds(slice.length));
                 }
                 output += text;
+            }
+            if (thread.eventsFullAt) {
+                event("trace buffer full", "i", *thread.eventsFullAt, tid);
+                output += ",\"s\":\"t\",\"args\":{\"events_lost\":" + std::to_string(thread.eventsLost) + "}}";
             }
         }
         for (std::size_t index = 0; index + 1 < presents.size(); ++index) {
@@ -302,9 +624,30 @@ public:
             const auto begin = map(range.beginNs);
             const auto end = map(range.endNs);
             if (end <= begin || begin < origin) continue;
-            slices.push_back({range.name, nullptr, begin, end - begin});
+            slices.push_back({range.name, nullptr, begin, end - begin, range.batch});
         }
         return slices;
+    }
+
+    static std::vector<TraceThread::Total> Since(std::span<const TraceThread::Total> now, std::span<const TraceThread::Total> before) {
+        std::vector<TraceThread::Total> result;
+        for (const auto& total : now) {
+            auto delta = total;
+            for (const auto& old : before) {
+                if (old.scope != total.scope || old.stage != total.stage) continue;
+                delta.length -= old.length;
+                delta.count -= old.count;
+                break;
+            }
+            if (delta.count != 0) result.push_back(delta);
+        }
+        return result;
+    }
+
+    static bool GraphicsTrackScope(const std::string_view scope) {
+        return scope == "Graphics.RenderPass" || scope == "Graphics.RenderPass.Continued" ||
+               scope.starts_with("Graphics.RenderPass.Close.") || scope.starts_with("Graphics.Barrier.") ||
+               scope.starts_with("Graphics.BarrierMerged.") || scope == "Graphics.Copy" || scope == "Graphics.Copy.bytes";
     }
 
     static std::string Summary(const TraceSummary& summary, std::span<const TraceThread::Snapshot> threads, std::span<const Clock::time_point> presents) {
@@ -313,7 +656,7 @@ public:
         std::vector<double> frames;
         for (std::size_t index = 1; index < presents.size(); ++index) frames.push_back(milliseconds(presents[index] - presents[index - 1]));
         std::sort(frames.begin(), frames.end());
-        const auto percentile = [&](double fraction) { return frames.empty() ? 0.0 : frames[std::min(frames.size() - 1, static_cast<std::size_t>(fraction * static_cast<double>(frames.size())))]; };
+        const auto percentile = [&](double fraction) { return RunReport::FramePercentile(frames, fraction); };
         const double perPresent = count != 0 ? 1.0 / static_cast<double>(count) : 0.0;
 
         std::string output = "{\"commit\":";
@@ -333,12 +676,14 @@ public:
         AppendString(output, summary.driver);
         output += ",\"os\":";
         AppendString(output, summary.os);
+        AppendMachine(output, summary);
         output += ",\"resolution\":";
         AppendString(output, std::to_string(summary.width) + "x" + std::to_string(summary.height));
         output += ",\"window\":{\"spec\":";
         AppendString(output, summary.window);
         output += ",\"first_present\":" + std::to_string(summary.firstPresent);
         output += ",\"ms\":" + number(milliseconds(span)) + "}";
+        if (summary.interval) output += ",\"interval_start_s\":" + number(summary.interval->first) + ",\"interval_end_s\":" + number(summary.interval->second);
         output += ",\"presents\":" + std::to_string(count);
         output += ",\"frame_ms\":{\"p50\":" + number(percentile(0.5)) + ",\"p90\":" + number(percentile(0.9)) + ",\"p99\":" + number(percentile(0.99)) + ",\"max\":" + number(frames.empty() ? 0.0 : frames.back()) + "}";
         output += ",\"gpu_busy_ms_per_present\":" + number(summary.gpuBusyMs * perPresent);
@@ -346,20 +691,58 @@ public:
         output += ",\"worker_busy_pct\":{";
         bool firstWorker = true;
         std::map<std::string, Clock::duration> phases;
-        bool dropped = false;
+        const bool allPhases = std::any_of(summary.environment.begin(), summary.environment.end(), [](const auto& entry) { return entry.first == "APS5_TRACE_ALL_PHASES" && entry.second == "1"; });
+        std::map<std::string, std::uint64_t> phaseCounts;
+        std::map<std::string, Clock::duration> waitedPhases;
+        std::map<std::string, std::uint64_t> ownedCounts;
+        std::map<std::string, std::uint64_t> graphicsCounts;
+        bool dropped = summary.ownedDrawUnbound != 0;
+        if (summary.ownedDrawUnbound != 0) ownedCounts["OwnedDraw.unbound"] = summary.ownedDrawUnbound;
+        struct DroppedThread {
+            std::string name;
+            std::uint64_t eventsLost = 0;
+            std::optional<Clock::time_point> eventsFullAt;
+            bool totalsFull = false;
+        };
+        std::vector<DroppedThread> droppedList;
         for (const auto& thread : threads) {
             dropped = dropped || thread.dropped;
+            if (thread.eventsLost != 0 || thread.totalsFull) {
+                auto entry = std::find_if(droppedList.begin(), droppedList.end(), [&](const DroppedThread& candidate) { return candidate.name == thread.name; });
+                if (entry == droppedList.end()) entry = droppedList.insert(droppedList.end(), DroppedThread{thread.name});
+                entry->eventsLost += thread.eventsLost;
+                if (thread.eventsLost != 0 && thread.eventsFullAt && (!entry->eventsFullAt || *thread.eventsFullAt < *entry->eventsFullAt)) entry->eventsFullAt = thread.eventsFullAt;
+                entry->totalsFull = entry->totalsFull || thread.totalsFull;
+            }
             Clock::duration busy{};
             for (const auto& total : thread.totals) {
                 const std::string_view scope = total.scope;
                 if (total.stage == nullptr && std::find(WorkerBusyScopes.begin(), WorkerBusyScopes.end(), scope) != WorkerBusyScopes.end()) busy += total.length;
-                if (scope != WorkerWaitScope) phases[Name(total.scope, total.stage)] += total.length;
+                if (total.stage == nullptr && GraphicsTrackScope(scope)) graphicsCounts[std::string(scope)] += total.count;
+                else if (scope.starts_with("OwnedDraw.") && total.stage == nullptr) ownedCounts[std::string(scope)] += total.count;
+                else if (scope != WorkerWaitScope) {
+                    const auto name = Name(total.scope, total.stage);
+                    phases[name] += total.length;
+                    if (allPhases) phaseCounts[name] += total.count;
+                } else if (allPhases) {
+                    const auto name = Name(total.scope, total.stage);
+                    waitedPhases[name] += total.length;
+                    phaseCounts[name] += total.count;
+                }
             }
             if (!thread.name.starts_with(WorkerPrefix)) continue;
             if (!firstWorker) output += ',';
             firstWorker = false;
             AppendString(output, thread.name);
             output += ':' + number(span != Clock::duration{} ? 100.0 * static_cast<double>(busy.count()) / static_cast<double>(span.count()) : 0.0);
+        }
+        output += "},\"phase_totals_ms\":{";
+        bool firstPhase = true;
+        for (const auto& [name, length] : phases) {
+            if (!firstPhase) output += ',';
+            firstPhase = false;
+            AppendString(output, name);
+            output += ':' + number(milliseconds(length));
         }
         output += "},\"top_phases_ms_per_frame\":{";
         std::vector<std::pair<std::string, Clock::duration>> top(phases.begin(), phases.end());
@@ -369,15 +752,155 @@ public:
             AppendString(output, top[index].first);
             output += ':' + number(milliseconds(top[index].second) * perPresent);
         }
-        output += "},\"trace_dropped\":";
+        output += "}";
+        if (allPhases) {
+            output += ",\"phase_totals\":{";
+            bool first = true;
+            const auto emitPhases = [&](const std::map<std::string, Clock::duration>& sums) {
+                for (const auto& [name, length] : sums) {
+                    if (!first) output += ',';
+                    first = false;
+                    AppendString(output, name);
+                    output += ":{\"count\":" + std::to_string(phaseCounts.at(name)) + ",\"sum_ms\":" + number(milliseconds(length)) + ",\"ms_per_present\":" + number(milliseconds(length) * perPresent) + "}";
+                }
+            };
+            emitPhases(phases);
+            emitPhases(waitedPhases);
+            output += "}";
+        }
+        output += ",\"owned_draw_counts\":{";
+        bool firstCount = true;
+        for (const auto& [name, value] : ownedCounts) {
+            if (!firstCount) output += ',';
+            firstCount = false;
+            AppendString(output, name);
+            output += ':' + std::to_string(value);
+        }
+        output += '}';
+        output += ",\"graphics_track\":{";
+        bool firstGraphics = true;
+        for (const auto& [name, value] : graphicsCounts) {
+            if (!firstGraphics) output += ',';
+            firstGraphics = false;
+            AppendString(output, name);
+            output += ':' + std::to_string(value);
+        }
+        output += '}';
+        output += ",\"trace_dropped\":";
         output += dropped ? "true" : "false";
+        if (!droppedList.empty()) {
+            std::string droppedThreads;
+            for (const auto& entry : droppedList) {
+                if (!droppedThreads.empty()) droppedThreads += ',';
+                AppendString(droppedThreads, entry.name);
+                droppedThreads += ":{";
+                if (entry.eventsLost != 0) {
+                    if (entry.eventsFullAt && !presents.empty() && *entry.eventsFullAt >= presents.front() && *entry.eventsFullAt <= presents.back()) droppedThreads += "\"events_full_after_s\":" + number(std::chrono::duration<double>(*entry.eventsFullAt - presents.front()).count()) + ",";
+                    droppedThreads += "\"events_lost\":" + std::to_string(entry.eventsLost) + ",";
+                }
+                droppedThreads += std::string("\"totals_full\":") + (entry.totalsFull ? "true" : "false") + "}";
+            }
+            output += ",\"trace_dropped_threads\":{" + droppedThreads + "}";
+        }
         output += ",\"trace\":";
         AppendString(output, summary.trace);
         output += "}\n";
         return output;
     }
 
+    static std::vector<std::uint32_t> FrameMicroseconds(std::span<const Clock::time_point> presents) {
+        std::vector<std::uint32_t> frames;
+        for (std::size_t index = 1; index < presents.size(); ++index) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(presents[index] - presents[index - 1]).count();
+            frames.push_back(static_cast<std::uint32_t>(std::clamp<std::int64_t>(elapsed, 0, std::numeric_limits<std::uint32_t>::max())));
+        }
+        return frames;
+    }
+
+    static std::string Bench(const TraceSummary& summary, std::span<const std::shared_ptr<const TraceBenchInterval>> intervals, std::uint64_t intervalsDropped) {
+        std::string output = "{\"format\":\"aps5-bench/1\",\"commit\":";
+        AppendString(output, summary.commit);
+        output += ",\"dirty\":";
+        output += summary.dirty.has_value() ? (*summary.dirty ? "true" : "false") : "null";
+        output += ",\"env\":{";
+        for (std::size_t index = 0; index < summary.environment.size(); ++index) {
+            if (index != 0) output += ',';
+            AppendString(output, summary.environment[index].first);
+            output += ':';
+            AppendString(output, summary.environment[index].second);
+        }
+        output += "},\"gpu\":";
+        AppendString(output, summary.gpu);
+        output += ",\"driver\":";
+        AppendString(output, summary.driver);
+        output += ",\"os\":";
+        AppendString(output, summary.os);
+        AppendMachine(output, summary);
+        output += ",\"intervals_dropped\":" + std::to_string(intervalsDropped) + ",\"intervals\":[";
+        for (std::size_t index = 0; index < intervals.size(); ++index) {
+            const auto& interval = *intervals[index];
+            if (index != 0) output += ',';
+            output += "\n{\"start_s\":" + number(interval.startS) + ",\"end_s\":" + number(interval.endS);
+            output += ",\"first_present\":" + std::to_string(interval.firstPresent);
+            output += ",\"resolution\":";
+            AppendString(output, std::to_string(interval.width) + "x" + std::to_string(interval.height));
+            output += ",\"gpu_busy_ms\":" + number(interval.gpuBusyMs) + ",\"frame_us\":[";
+            for (std::size_t frame = 0; frame < interval.frameUs.size(); ++frame) {
+                if (frame != 0) output += ',';
+                output += std::to_string(interval.frameUs[frame]);
+            }
+            output += "]}";
+        }
+        output += "\n]}\n";
+        return output;
+    }
+
 private:
+    static std::size_t utf8SequenceLength(std::string_view text, std::size_t index) {
+        const auto lead = static_cast<unsigned char>(text[index]);
+        std::size_t length = 0;
+        unsigned char low = 0x80;
+        unsigned char high = 0xbf;
+        if (lead >= 0xc2 && lead <= 0xdf) {
+            length = 2;
+        } else if (lead >= 0xe0 && lead <= 0xef) {
+            length = 3;
+            if (lead == 0xe0) low = 0xa0;
+            if (lead == 0xed) high = 0x9f;
+        } else if (lead >= 0xf0 && lead <= 0xf4) {
+            length = 4;
+            if (lead == 0xf0) low = 0x90;
+            if (lead == 0xf4) high = 0x8f;
+        } else {
+            return 0;
+        }
+        if (text.size() - index < length) return 0;
+        for (std::size_t offset = 1; offset < length; ++offset) {
+            const auto next = static_cast<unsigned char>(text[index + offset]);
+            if (next < low || next > high) return 0;
+            low = 0x80;
+            high = 0xbf;
+        }
+        return length;
+    }
+
+    static void AppendMachine(std::string& output, const TraceSummary& summary) {
+        if (summary.host) {
+            output += ",\"cpu\":";
+            AppendString(output, summary.host->cpu);
+            output += ",\"cpu_threads\":" + std::to_string(summary.host->threads);
+            output += ",\"memory_mib\":" + std::to_string(summary.host->memoryMiB);
+        }
+        if (summary.title) {
+            output += ",\"title_id\":";
+            AppendString(output, summary.title->id);
+            output += ",\"title\":";
+            AppendString(output, summary.title->name);
+            output += ",\"content_version\":";
+            AppendString(output, summary.title->contentVersion);
+        }
+    }
+
     static double microseconds(Clock::duration elapsed) {
         return std::chrono::duration<double, std::micro>(elapsed).count();
     }
@@ -393,43 +916,71 @@ private:
     }
 };
 
+struct TraceThreadTotals {
+    std::string name;
+    std::vector<TraceThread::Total> totals;
+};
+
 class PerformanceTrace {
 public:
+    static constexpr const char* RenderPassScope = "Graphics.RenderPass";
+
     static bool Configured() {
-        static const bool configured = std::getenv("APS5_TRACE_FRAMES") != nullptr || std::getenv("APS5_TRACE_SECONDS") != nullptr;
+        static const bool configured = std::getenv("APS5_TRACE_FRAMES") != nullptr || std::getenv("APS5_TRACE_SECONDS") != nullptr || TraceWindow::TriggerConfigured() || std::getenv("APS5_TRACE_SUMMARY_EVERY") != nullptr || std::getenv("APS5_TRACE_BENCH") != nullptr;
         return configured;
     }
 
     static void BindThread(const char* name, std::size_t capacity = TraceThread::DefaultCapacity);
     static void Present(std::uint32_t width, std::uint32_t height, const VulkanDevice* device);
 
-    static void GpuRange(const char* name, double beginNs, double endNs) {
-        if (!Recording()) return;
-        std::lock_guard lock(gpuMutex);
-        if (gpuRanges.size() == gpuRanges.capacity()) {
-            gpuDropped = true;
-            return;
-        }
-        gpuRanges.push_back({name, beginNs, endNs});
-    }
+    static void GpuRange(const char* name, double beginNs, double endNs, std::uint64_t batch = 0);
 
     static bool Recording() {
-        return recording.load(std::memory_order_relaxed);
+        return AgcDriverTraceRecording_nid_postfix();
     }
 
     static TraceThread* Thread() {
-        return local;
+        return AgcDriverTraceThread_nid_postfix();
     }
 
+    static void Count(const char* scope) {
+        if (Recording()) AgcDriverTraceCount_nid_postfix(scope);
+    }
+
+    static void Amount(const char* scope, std::uint64_t amount) {
+        if (amount == 0 || !Recording()) return;
+        if (auto* thread = Thread()) thread->Count(scope, amount);
+    }
+
+    static void CountOwnedDraw(const char* scope, std::uint64_t amount = 1);
+    static std::uint64_t OwnedDrawUnbound();
+
+    static void SetOverlayTotals(bool on);
+    static bool OverlayTotals();
+    static std::optional<std::vector<TraceThreadTotals>> ThreadTotals();
     static void StopOutput();
 
 private:
-    inline static std::atomic<bool> recording{false};
+    friend bool ::AgcDriverTraceRecording_nid_postfix();
+    friend TraceThread* ::AgcDriverTraceThread_nid_postfix();
+    friend void ::AgcDriverTraceCount_nid_postfix(const char* scope);
+
+    static TraceThread* bindNamed();
+
+    static void OpenInterval(std::chrono::steady_clock::time_point now, std::uint64_t present);
+    static void FlushInterval(std::chrono::steady_clock::time_point now, std::uint32_t width, std::uint32_t height, const VulkanDevice* device);
+
+    static std::atomic<bool> recording;
+    static std::atomic<std::uint64_t> ownedDrawUnbound;
+    static std::atomic<bool> buffering;
     inline static std::atomic<std::uint64_t> presentCount{0};
-    inline static thread_local TraceThread* local = nullptr;
-    inline static std::mutex gpuMutex;
-    inline static std::vector<TraceGpuRange> gpuRanges;
-    inline static bool gpuDropped = false;
+    static thread_local TraceThread* local;
+    static thread_local const char* localName;
+    static std::atomic<TraceThread* (*)()> binder;
+    static std::mutex gpuMutex;
+    static std::vector<TraceGpuRange> gpuRanges;
+    static std::size_t gpuCapacity;
+    static std::uint64_t gpuLost;
 };
 
 }

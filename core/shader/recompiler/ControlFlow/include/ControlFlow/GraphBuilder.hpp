@@ -3,17 +3,30 @@
 
 #include "ControlFlow/ControlFlowGraph.hpp"
 #include "RdnaDecoder/RdnaProgram.hpp"
+#include "SplitStateAbi.hpp"
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace ShaderRecompiler {
+
+struct UserDataTail {
+    std::uint32_t programCounter;
+    std::uint32_t userDataRegister;
+    std::optional<std::uint32_t> constantHigh;
+};
+
+[[nodiscard]] std::optional<UserDataTail> FindUserDataTail(const RdnaProgram& program, std::uint32_t userDataBase, std::uint32_t userDataCount);
+[[nodiscard]] std::vector<std::uint32_t> LinkUserDataTail(const RdnaProgram& program, const UserDataTail& tail, const RdnaProgram& continuation);
 
 struct SwappcInfo {
     bool fetchCallAllowed = false;
     std::uint32_t userDataBaseRegister = 0;
     std::uint32_t userDataCount = 0;
+    std::uint32_t waveSize = 0;
+    std::span<const std::uint32_t> linkedCallFallbacks;
 };
 
 struct SwappcCall {
@@ -32,10 +45,74 @@ struct UserDataCall {
     std::uint32_t userDataRegister = 0;
 };
 
+struct TableCall {
+    std::uint32_t programCounter = 0;
+    std::uint32_t linkRegister = 0;
+    std::uint32_t targetRegister = 0;
+    std::uint32_t userDataRegister = 0;
+    std::uint32_t descriptorOffset = 0;
+    std::uint32_t entryOffset = 0;
+    std::uint32_t entryStride = 0;
+    std::optional<std::uint64_t> constantPointer;
+    std::uint32_t constantPointerLowProgramCounter = 0;
+    std::uint32_t constantPointerHighProgramCounter = 0;
+    bool descriptorInUserData = false;
+    std::optional<std::uint32_t> nestedDescriptorOffset;
+};
+
+struct TableCallee {
+    std::uint64_t target = 0;
+    std::vector<std::uint32_t> code;
+};
+
 [[nodiscard]] std::optional<std::uint32_t> UnresolvableSwappcTarget(const RdnaProgram& program, const SwappcInfo* swappc);
 [[nodiscard]] std::vector<UserDataCall> FindUserDataCalls(const RdnaProgram& program, const SwappcInfo& swappc);
-[[nodiscard]] std::optional<std::uint32_t> UserDataCalleeLength(std::span<const std::uint32_t> callee, std::uint32_t linkRegister);
+[[nodiscard]] std::optional<std::uint32_t> UserDataCalleeLength(std::span<const std::uint32_t> callee, std::uint32_t linkRegister, bool allowGetpc = false);
 [[nodiscard]] std::vector<std::uint32_t> LinkUserDataCalls(const RdnaProgram& program, std::span<const UserDataCall> calls, std::span<const std::vector<std::uint32_t>> callees);
+[[nodiscard]] std::vector<TableCall> FindTableCalls(const RdnaProgram& program, const SwappcInfo& swappc);
+struct TableCallSplit {
+    std::uint32_t loopProgramCounter = 0;
+    std::uint32_t callProgramCounter = 0;
+    std::uint32_t exitProgramCounter = 0;
+    std::vector<std::uint32_t> vectors;
+};
+
+[[nodiscard]] std::optional<TableCallSplit> SplitTableCall(const RdnaProgram& program, const TableCall& call, std::span<const TableCallee> callees, std::uint32_t waveSize, std::string& refusal);
+
+struct SplitTableCallProgram {
+    std::vector<std::uint32_t> code;
+    std::vector<std::uint32_t> plan;
+};
+
+struct SplitTableCallPrograms {
+    SplitTableCallProgram entry;
+    std::vector<SplitTableCallProgram> callees;
+    SplitTableCallProgram resume;
+    std::uint32_t stateVectors = 0;
+    bool continuation = false;
+};
+
+[[nodiscard]] SplitTableCallPrograms BuildSplitTableCallPrograms(const RdnaProgram& program, const TableCall& call, std::span<const TableCallee> callees, const TableCallSplit& split, std::uint32_t vectorCount);
+
+struct TableCallContinuation {
+    std::uint32_t headerProgramCounter = 0;
+    std::uint32_t replayProgramCounter = 0;
+    std::uint32_t callProgramCounter = 0;
+    std::vector<std::uint32_t> registers;
+    std::vector<std::uint32_t> assumed;
+};
+
+[[nodiscard]] std::optional<TableCallContinuation> ContinueTableCall(const RdnaProgram& program, const TableCall& call, std::span<const TableCallee> callees, std::uint32_t vectorCount, std::string& refusal);
+[[nodiscard]] SplitTableCallPrograms BuildTableCallContinuation(const RdnaProgram& program, const TableCall& call, std::span<const TableCallee> callees, const TableCallContinuation& continuation);
+
+[[nodiscard]] std::optional<std::vector<std::uint32_t>> RetargetTableCallPointer(std::span<const std::uint32_t> code, const RdnaProgram& program, const TableCall& call, std::uint64_t address);
+struct LinkedCalls {
+    std::vector<std::uint32_t> code;
+    std::vector<std::uint32_t> fallbacks;
+};
+
+[[nodiscard]] LinkedCalls LinkCalls(const RdnaProgram& program, std::span<const UserDataCall> userDataCalls, std::span<const std::vector<std::uint32_t>> userDataCallees,
+    std::span<const TableCall> tableCalls, std::span<const std::vector<TableCallee>> tableCallees);
 
 class GraphBuilder {
 public:

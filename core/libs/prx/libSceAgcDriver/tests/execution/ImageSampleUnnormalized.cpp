@@ -53,6 +53,12 @@ alignas(256) constexpr std::array<std::uint32_t, 18> LevelZeroCode{
     0x80000b01, 0xbf810000,
 };
 
+alignas(256) constexpr std::array<std::uint32_t, 22> GradientCode{
+    0x34020086, 0xe0301000, 0x80000601, 0xe0301004, 0x80000701, 0xbf8c3f70, 0x7e0402f6, 0x7e060280,
+    0x7e080280, 0x7e0a02f6, 0xf0880f08, 0x00610802, 0xbf8c3f70, 0xe0701010, 0x80000801, 0xe0701014,
+    0x80000901, 0xe0701018, 0x80000a01, 0xe070101c, 0x80000b01, 0xbf810000,
+};
+
 alignas(256) constexpr std::array<std::uint32_t, 45> OffsetCode{
     0x34020086, 0xe0301008, 0x80000201, 0xe0301000, 0x80000301, 0xe0301004, 0x80000401, 0xbf8c3f70,
     0x7e0a02ff, 0x402ccccd, 0x7e2802ff, 0x0000023d, 0xf0dc0f08, 0x00610802, 0xf0d00f08, 0x00610c02,
@@ -75,6 +81,7 @@ struct Program {
 
 const Program Plain{Code, {"image_sample_lz", "image_sample_l 2.7", "image_sample"}, {Offset::None, Offset::None, Offset::None}};
 const Program LevelZero{LevelZeroCode, {"image_sample_lz", "", ""}, {Offset::None, Offset::None, Offset::None}, 1};
+const Program Gradient{GradientCode, {"image_sample_d (4, 0, 0, 4)", "", ""}, {Offset::None, Offset::None, Offset::None}, 1};
 const Program Offsets{OffsetCode, {"image_sample_lz_o", "image_sample_l_o 2.7", "image_sample_lz_o (-3, 2) NSA"}, {Offset::Lane, Offset::Lane, Offset::Constant}};
 
 alignas(256) constexpr std::array<std::uint32_t, 34> ConstantCode{
@@ -89,16 +96,22 @@ struct SamplerCase {
     const char* name;
     std::array<std::uint32_t, 4> words;
     bool linear;
-    bool border;
     bool atBaseLevel;
 };
 
-constexpr std::array<SamplerCase, 5> Samplers{{
-    {"bilinear clamp-to-last-texel, point mips, MAX_LOD 0xfff", {0x00008092u, 0x00fff000u, 0x05500000u, 0u}, true, false, true},
-    {"point clamp-to-last-texel, point mips", {0x00008092u, 0x00fff000u, 0x04000000u, 0u}, false, false, true},
-    {"bilinear clamp-to-last-texel, linear mips, MIN_LOD 1, LOD bias 1.5", {0x00008092u, 0x00fff100u, 0x09500180u, 0u}, true, false, false},
-    {"bilinear clamp-to-border, transparent black", {0x000080b6u, 0x00fff000u, 0x05500000u, 0u}, true, true, true},
-    {"point clamp-to-border, no mips, transparent black", {0x000080b6u, 0u, 0u, 0u}, false, true, true},
+constexpr std::array<SamplerCase, 12> Samplers{{
+    {"bilinear clamp-to-last-texel, point mips, MAX_LOD 0xfff", {0x00008092u, 0x00fff000u, 0x05500000u, 0u}, true, true},
+    {"point clamp-to-last-texel, point mips", {0x00008092u, 0x00fff000u, 0x04000000u, 0u}, false, true},
+    {"bilinear clamp-to-last-texel, linear mips, MIN_LOD 1, LOD bias 1.5", {0x00008092u, 0x00fff100u, 0x09500180u, 0u}, true, false},
+    {"bilinear clamp-to-border, transparent black", {0x000080b6u, 0x00fff000u, 0x05500000u, 0u}, true, true},
+    {"point clamp-to-border, no mips, transparent black", {0x000080b6u, 0u, 0u, 0u}, false, true},
+    {"bilinear mirror on X and Y, point mips", {0x00008089u, 0x00fff000u, 0x05500000u, 0u}, true, true},
+    {"point mirror-once on X, clamp-to-last-texel on Y", {0x00008093u, 0x00fff000u, 0x04000000u, 0u}, false, true},
+    {"bilinear clamp-to-last-texel on X, mirror-once on Y", {0x0000809au, 0x00fff000u, 0x05500000u, 0u}, true, true},
+    {"bilinear mirror-once-border on X and Y, opaque white", {0x000080bfu, 0x00fff000u, 0x05500000u, 0x80000000u}, true, true},
+    {"point mirror-once-border on X, clamp-to-last-texel on Y, opaque black", {0x00008097u, 0x00fff000u, 0x04000000u, 0x40000000u}, false, true},
+    {"bilinear clamp-to-border on X, mirror-once-border on Y, transparent black", {0x000080beu, 0x00fff000u, 0x05500000u, 0u}, true, true},
+    {"point mirror on X, mirror-once-border on Y, opaque white", {0x000080b9u, 0x00fff000u, 0x04000000u, 0x80000000u}, false, true},
 }};
 
 struct Coordinate {
@@ -123,7 +136,7 @@ std::vector<Coordinate> Coordinates(std::uint32_t level) {
     for (std::int32_t k = 0; k < width; ++k) {
         for (const float fraction : {0.5f, 0.0f, 0.25f, 0.75f}) us.push_back(static_cast<float>(k) + fraction);
     }
-    for (const float edge : {-1.0f, -0.5f, static_cast<float>(width), static_cast<float>(width + 1), static_cast<float>(width) - 0.25f}) us.push_back(edge);
+    for (const float edge : {-1.0f, -0.5f, static_cast<float>(width), static_cast<float>(width + 1), static_cast<float>(width) - 0.25f, -0.25f, -0.75f, -2.0f, -3.25f, -static_cast<float>(width) + 0.5f, -static_cast<float>(width) - 1.5f}) us.push_back(edge);
     constexpr std::array<float, 3> fractions{0.5f, 0.0f, 0.75f};
     std::vector<Coordinate> result;
     for (std::size_t index = 0; index < us.size(); ++index) {
@@ -135,6 +148,8 @@ std::vector<Coordinate> Coordinates(std::uint32_t level) {
         const float v = static_cast<float>(x % height) + 0.5f;
         result.push_back({static_cast<float>(x) - 1.0f, v});
         result.push_back({static_cast<float>(x) + 2.0f, v});
+        result.push_back({static_cast<float>(x) + 0.5f, -v});
+        result.push_back({-static_cast<float>(x) - 0.25f, -1.0f - v});
     }
     return result;
 }
@@ -237,11 +252,28 @@ Samples Run(AgcDriver::VulkanDevice& device, const Program& program, const std::
     return samples;
 }
 
+std::uint32_t ClampMode(const SamplerCase& sampler, std::uint32_t axis) {
+    return (sampler.words[0] >> (axis * 3u)) & 7u;
+}
+
+std::array<double, 4> BorderColor(const SamplerCase& sampler) {
+    switch (sampler.words[3] >> 30u) {
+        case 1u: return {0.0, 0.0, 0.0, 255.0};
+        case 2u: return {255.0, 255.0, 255.0, 255.0};
+        default: return {0.0, 0.0, 0.0, 0.0};
+    }
+}
+
 std::array<double, 4> Fetch(const SamplerCase& sampler, std::uint32_t level, std::int32_t x, std::int32_t y) {
-    const auto width = LevelWidth(level);
-    const auto height = LevelHeight(level);
-    if (sampler.border && (x < 0 || x >= width || y < 0 || y >= height)) return {0.0, 0.0, 0.0, 0.0};
-    return TexelOf(level, std::clamp(x, 0, width - 1), std::clamp(y, 0, height - 1));
+    const std::array<std::int32_t, 2> sizes{LevelWidth(level), LevelHeight(level)};
+    std::array<std::int32_t, 2> texel{x, y};
+    for (std::uint32_t axis = 0; axis < 2u; ++axis) {
+        const auto clamp = ClampMode(sampler, axis);
+        if ((clamp == 1u || clamp == 3u || clamp == 7u) && texel[axis] < 0) texel[axis] = -texel[axis] - 1;
+        if ((clamp == 6u || clamp == 7u) && (texel[axis] < 0 || texel[axis] >= sizes[axis])) return BorderColor(sampler);
+        texel[axis] = std::clamp(texel[axis], 0, sizes[axis] - 1);
+    }
+    return TexelOf(level, texel[0], texel[1]);
 }
 
 std::array<double, 4> Reference(const SamplerCase& sampler, std::uint32_t level, const Coordinate& coordinate) {
@@ -313,6 +345,8 @@ int main() {
             Check(Plain, sampler, 0u, "first level of a 4-level image", coordinates, multiSamples);
             Require(multiSamples == singleSamples, std::string(sampler.name) + ": the first level of a 4-level image does not sample like a 1-level image");
             Check(Offsets, sampler, 0u, "1-level image", offsetCoordinates, Run(*device, Offsets, single, sampler.words, offsetCoordinates));
+            Check(Gradient, sampler, 0u, "1-level image", coordinates, Run(*device, Gradient, single, sampler.words, coordinates));
+            Check(Gradient, sampler, 0u, "first level of a 4-level image", coordinates, Run(*device, Gradient, multi, sampler.words, coordinates));
             if (!sampler.atBaseLevel) continue;
             const auto levelZeroSingle = Run(*device, LevelZero, single, sampler.words, coordinates);
             const auto levelZeroChain = Run(*device, LevelZero, chain, sampler.words, coordinates);
@@ -324,9 +358,20 @@ int main() {
         ExpectFailure(*device, Plain, chain, Samplers[0].words, "single-level", "a 4-level view read by image_sample_l and image_sample");
         ExpectFailure(*device, Plain, fromLevelOne, Samplers[0].words, "single-level", "a view starting at mip 1 read by image_sample_l and image_sample");
         ExpectFailure(*device, Offsets, chain, Samplers[0].words, "single-level", "a 4-level view read with texel offsets");
+        ExpectFailure(*device, Gradient, chain, Samplers[0].words, "single-level", "a 4-level view read by image_sample_d");
         ExpectFailure(*device, LevelZero, chain, Samplers[2].words, "single-level", "a 4-level view through an S# with a minimum LOD and a LOD bias");
-        ExpectFailure(*device, Plain, single, {0x00008092u, 0x00fff000u, 0x05100000u, 0u}, "different minification", "unequal minification and magnification filters");
-        ExpectFailure(*device, Plain, single, {0x00008090u, 0x00fff000u, 0x05500000u, 0u}, "clamp mode 0", "wrap on X");
+        const auto magFilterReference = Run(*device, Plain, single, {0x00008092u, 0x00fff000u, 0x05500000u, 0u}, coordinates);
+        const auto unequalFilterSamples = Run(*device, Plain, single, {0x00008092u, 0x00fff000u, 0x05100000u, 0u}, coordinates);
+        Require(unequalFilterSamples == magFilterReference, "unnormalized sampler with unequal filters does not sample with its magnification filter");
+        const auto clampModeZeroSamples = Run(*device, Plain, single, {0x00008090u, 0x00fff000u, 0x05500000u, 0u}, coordinates);
+        Require(clampModeZeroSamples == magFilterReference, "unnormalized sampler with clamp mode 0 does not sample with clamp mode 2");
+        for (const std::size_t index : {std::size_t{0}, std::size_t{1}, std::size_t{4}}) {
+            auto truncated = Samplers[index].words;
+            truncated[0] |= 1u << 27u;
+            const auto truncatedSamples = Run(*device, Plain, single, truncated, coordinates);
+            Check(Plain, Samplers[index], 0u, "1-level image through an S# with TRUNC_COORD", coordinates, truncatedSamples);
+            Require(truncatedSamples == Run(*device, Plain, single, Samplers[index].words, coordinates), std::string(Samplers[index].name) + ": TRUNC_COORD changed the samples");
+        }
         const auto constantView = [&](std::uint32_t type, std::uint32_t format, std::uint32_t swizzle) {
             auto descriptor = TextureDescriptor(SingleLevel.data(), 0u, 0u);
             descriptor[1] = (descriptor[1] & ~(0x1ffu << 20u)) | (format << 20u);

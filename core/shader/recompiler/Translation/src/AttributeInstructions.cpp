@@ -1,4 +1,3 @@
-#include "Translation/AttributeInstructions.hpp"
 #include "Translation/TranslationContext.hpp"
 #include "Recompiler.hpp"
 #include <algorithm>
@@ -33,10 +32,6 @@ ExportTargetKind exportTargetKindFromTarget(std::uint32_t target, std::uint32_t&
     return ExportTargetKind::Unknown;
 }
 
-}
-
-void TranslateAttributeInstruction(IrBuilder& builder, const RdnaInstruction& instruction, const TranslateOptions& options) {
-    throw std::runtime_error("TranslateAttributeInstruction not implemented");
 }
 
 ExportFlags TranslationContext::addExportInfo(const RdnaInstruction& inst) {
@@ -78,9 +73,9 @@ void TranslationContext::vInterpP2F32(const RdnaInstruction& inst) {
             return base != ShaderPixelInputInfo::NoPixelInputVgpr && inst.source0.reg == base + 1u;
         };
         const auto bit = 1u << inst.source1.value;
-        if (readsPair(PixelInput::LinearCenter) || readsPair(PixelInput::LinearCentroid)) {
+        if (readsPair(PixelInput::LinearSample) || readsPair(PixelInput::LinearCenter) || readsPair(PixelInput::LinearCentroid)) {
             program.Metadata().pixelLinearInputs |= bit;
-        } else if (readsPair(PixelInput::PerspectiveCenter) || readsPair(PixelInput::PerspectiveCentroid)) {
+        } else if (readsPair(PixelInput::PerspectiveSample) || readsPair(PixelInput::PerspectiveCenter) || readsPair(PixelInput::PerspectiveCentroid)) {
             program.Metadata().pixelPerspectiveInputs |= bit;
         }
     }
@@ -93,17 +88,16 @@ void TranslationContext::vInterpMovF32(const RdnaInstruction& inst) {
     if (inst.source0.value >= 3u) {
         throw std::runtime_error("v_interp_mov_f32 mode is reserved");
     }
+    if (inst.source1.value < 32u) program.Metadata().pixelVertexOrderInputs |= 1u << inst.source1.value;
     IrValue& value = ir.Emit(IrOpcode::GetInterpolationParameter, IrType::U32, {&ir.Constant(inst.source1.value), &ir.Constant(inst.source2.value), &ir.Constant(inst.source0.value)});
     writeOperand(inst.destination, &value);
 }
 
 IrF32 TranslationContext::interpolationParameterF16(const RdnaInstruction& inst, std::uint32_t mode) {
-    if (!fragmentShaderBarycentricEnabled) {
-        throw std::runtime_error("16-bit interpolation of pixel input " + std::to_string(inst.source1.value) + " requires fragmentShaderBarycentric");
-    }
     if (pixelInput == nullptr || !pixelInput->InputIsFp16(inst.source1.value)) {
         throw std::runtime_error("pixel input " + std::to_string(inst.source1.value) + " is read with 16-bit interpolation without FP16_INTERP_MODE");
     }
+    if (inst.source1.value < 32u) program.Metadata().pixelVertexOrderInputs |= 1u << inst.source1.value;
     return IrF32(ir.Emit(IrOpcode::GetInterpolationParameterF16, IrType::F32, {&ir.Constant(inst.source1.value), &ir.Constant(inst.source2.value), &ir.Constant(mode), &ir.Constant(inst.source1.opSel ? 1u : 0u)}));
 }
 
@@ -112,10 +106,12 @@ std::uint32_t TranslationContext::interpolationModeF16(const RdnaInstruction& in
     const auto mode = floatMode->floatMode;
     const auto denorm32 = (mode >> 4u) & 3u;
     const auto denorm16 = (mode >> 6u) & 3u;
-    if ((mode & 0xfu) != 0u || (denorm32 != 0u && denorm32 != 3u) || (denorm16 != 0u && denorm16 != 3u)) {
-        throw std::runtime_error("16-bit interpolation at pc " + std::to_string(inst.programCounter) + " in FLOAT_MODE " + std::to_string(mode) + " is not measured");
+    const bool half = inst.op == RdnaOpcode::VInterpP2F16;
+    if (!half && (mode & 3u) != 0u) {
+        throw std::runtime_error("16-bit interpolation with an f32 result at pc " + std::to_string(inst.programCounter) + " in FLOAT_MODE " + std::to_string(mode) + " needs f32 directed rounding, which is not implemented");
     }
-    return (floatMode->ieeeMode ? InterpolationQuiet : 0u) | (denorm32 == 0u ? InterpolationFlush32 : 0u) | (denorm16 == 0u ? InterpolationFlush16 : 0u);
+    const auto flushes = ((denorm32 & 1u) == 0u ? InterpolationFlush32 : 0u) | ((denorm32 & 2u) == 0u ? InterpolationFlushResult32 : 0u) | ((denorm16 & 1u) == 0u ? InterpolationFlush16 : 0u) | ((denorm16 & 2u) == 0u ? InterpolationFlushResult16 : 0u);
+    return (floatMode->ieeeMode ? InterpolationQuiet : 0u) | flushes | (half ? ((mode >> 2u) & 3u) << InterpolationRound16Shift : 0u);
 }
 
 void TranslationContext::vInterpP1F16(const RdnaInstruction& inst) {
@@ -182,10 +178,6 @@ void TranslationContext::TranslateEmbeddedFetch(const RdnaInstruction& instructi
         value.SetFlags<std::uint32_t>(1u);
         writeOperand(offsetOperand(instruction.destination, component), &value);
     }
-}
-
-void TranslateAttributeInstruction(TranslationContext& context, const RdnaInstruction& instruction) {
-    throw std::runtime_error("TranslateAttributeInstruction not implemented");
 }
 
 }
