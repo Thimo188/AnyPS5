@@ -5,11 +5,13 @@
 #include "prx/libc/include/General.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -1472,19 +1474,43 @@ extern "C" {
 
 LibreSsl3X509Crl* APS5_VABI d2i_X509_CRL_nid_postfix(
     LibreSsl3X509Crl** output, const unsigned char** input, std::int64_t length) {
-    if (!input || !*input || length < 0) {
+    const unsigned char* data = nullptr;
+    const int savedErrno = errno;
+    const bool readInput = input && GuestCopyIn_nid_no_patch(&data, input, sizeof(data));
+    errno = savedErrno;
+    if (!readInput || !data || length < 0) {
         PutError(BadObjectHeader);
         return nullptr;
     }
+    LibreSsl3X509Crl* previous = nullptr;
     if (output) {
-        X509_CRL_free_nid_postfix(*output);
-        *output = nullptr;
+        const int outputErrno = errno;
+        const bool readOutput = GuestCopyIn_nid_no_patch(&previous, output, sizeof(previous));
+        errno = outputErrno;
+        if (!readOutput) NotImplemented_nid_no_patch(__func__);
+        LibreSsl3X509Crl* cleared = nullptr;
+        const bool clearedOutput = GuestCopyOut_nid_no_patch(output, &cleared, sizeof(cleared));
+        errno = outputErrno;
+        if (!clearedOutput) NotImplemented_nid_no_patch(__func__);
+        X509_CRL_free_nid_postfix(previous);
     }
-    std::span<const unsigned char> remaining(*input, static_cast<std::size_t>(length));
-    LibreSsl3X509Crl* crl = DecodeCrl(remaining);
-    if (!crl) return nullptr;
-    if (output) *output = crl;
-    *input += static_cast<std::size_t>(length) - remaining.size();
+    std::span<const unsigned char> remaining(data, static_cast<std::size_t>(length));
+    std::unique_ptr<LibreSsl3X509Crl, decltype(&FreeCrl)> owned(DecodeCrl(remaining), FreeCrl);
+    if (!owned) return nullptr;
+    LibreSsl3X509Crl* crl = owned.get();
+    const unsigned char* next = data + (static_cast<std::size_t>(length) - remaining.size());
+    if (output) {
+        const int writeErrno = errno;
+        const bool wroteOutput = GuestCopyOut_nid_no_patch(output, &crl, sizeof(crl));
+        errno = writeErrno;
+        if (!wroteOutput) NotImplemented_nid_no_patch(__func__);
+        owned.release();
+    }
+    const int inputErrno = errno;
+    const bool wroteInput = GuestCopyOut_nid_no_patch(input, &next, sizeof(next));
+    errno = inputErrno;
+    if (!wroteInput) NotImplemented_nid_no_patch(__func__);
+    owned.release();
     return crl;
 }
 

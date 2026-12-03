@@ -15,6 +15,12 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -28,6 +34,53 @@ void Require(bool condition, std::source_location location = std::source_locatio
     std::fprintf(stderr, "LibreSSL3 X509_CRL check failed at line %u\n", location.line());
     std::abort();
 }
+
+class ReadOnlyPage {
+public:
+    ReadOnlyPage() {
+#ifdef _WIN32
+        SYSTEM_INFO info{};
+        GetSystemInfo(&info);
+        bytes = info.dwPageSize;
+        data = VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        Require(data != nullptr);
+#else
+        const long page = sysconf(_SC_PAGESIZE);
+        Require(page > 0);
+        bytes = static_cast<std::size_t>(page);
+        data = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        Require(data != nullptr && data != MAP_FAILED);
+#endif
+    }
+
+    ~ReadOnlyPage() {
+#ifdef _WIN32
+        VirtualFree(data, 0, MEM_RELEASE);
+#else
+        munmap(data, bytes);
+#endif
+    }
+
+    template <typename T>
+    T* Set(const T& value) {
+        Require(sizeof(value) <= bytes);
+        std::memcpy(data, &value, sizeof(value));
+        return static_cast<T*>(data);
+    }
+
+    void Protect() {
+#ifdef _WIN32
+        DWORD previous{};
+        Require(VirtualProtect(data, bytes, PAGE_READONLY, &previous) != 0);
+#else
+        Require(mprotect(data, bytes, PROT_READ) == 0);
+#endif
+    }
+
+private:
+    void* data = nullptr;
+    std::size_t bytes = 0;
+};
 
 template <typename Callable>
 void RequireInvalidArgument(Callable call, std::source_location location = std::source_location::current()) {
@@ -1045,6 +1098,46 @@ void TestReusedOutput() {
     RequireQueue({});
 }
 
+void TestGuestPointerFailures() {
+    const Bytes der = BuildCrl(TbsHead());
+    const auto size = static_cast<std::int64_t>(der.size());
+    const unsigned char* input = der.data();
+    auto* badInput = reinterpret_cast<const unsigned char**>(0x10);
+    Require(d2i_X509_CRL_nid_postfix(nullptr, badInput, size) == nullptr);
+    RequireQueue({102});
+    LibreSsl3X509Crl* previous = Parse(der);
+    Require(previous != nullptr);
+    const auto live = allocations.size();
+    {
+        ReadOnlyPage page;
+        auto** output = page.Set(previous);
+        page.Protect();
+        RequireNotImplemented([&] { d2i_X509_CRL_nid_postfix(output, &input, size); });
+        Require(*output == previous && input == der.data());
+        Require(allocations.size() == live && previous->references == 1);
+    }
+    FreeCrlValue(previous);
+    Require(allocations.empty());
+    {
+        ReadOnlyPage page;
+        auto** readonlyInput = page.Set(input);
+        page.Protect();
+        RequireNotImplemented([&] { d2i_X509_CRL_nid_postfix(nullptr, readonlyInput, size); });
+        Require(*readonlyInput == input && allocations.empty());
+    }
+    {
+        ReadOnlyPage page;
+        auto** readonlyInput = page.Set(input);
+        page.Protect();
+        LibreSsl3X509Crl* published = nullptr;
+        RequireNotImplemented([&] { d2i_X509_CRL_nid_postfix(&published, readonlyInput, size); });
+        Require(published != nullptr && *readonlyInput == input);
+        FreeCrlValue(published);
+        Require(allocations.empty());
+    }
+    RequireQueue({});
+}
+
 void TestAllocationFailures() {
     const Bytes der = BuildCrl(Join({
         TbsHead(),
@@ -1423,6 +1516,7 @@ int main() {
     TestArgumentErrors();
     TestReferenceCountedFree();
     TestReusedOutput();
+    TestGuestPointerFailures();
     TestAllocationFailures();
     TestNonMinimalLengths();
     TestRejectedNameValues();
