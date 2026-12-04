@@ -10,6 +10,7 @@
 
 #include "prx/libSceIcu/RecoveredSignatures.hpp"
 #include "prx/libc/include/General.hpp"
+#include "prx/libc/include/GuestArena.hpp"
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,7 @@ namespace {
 
 constexpr std::size_t Icu68ResourceBundleSize = 200;
 constexpr std::size_t Icu68ResourceDataEntryOffset = 8;
+constexpr std::size_t Icu68ResourceTopLevelEntryOffset = 24;
 constexpr std::size_t Icu68ResourceOffset = 172;
 constexpr std::uint32_t IntegerType = 7;
 constexpr std::uint32_t TypeShift = 28;
@@ -37,6 +39,16 @@ void CopyOut(void* destination, const void* source, std::size_t bytes, int saved
     const bool copied = GuestCopyOut_nid_no_patch(destination, source, bytes);
     errno = savedErrno;
     if (!copied) NotImplemented_nid_no_patch(caller);
+}
+
+const char* ReadLocaleName(const UResourceBundle* bundle, std::size_t entryOffset, int savedErrno, const char* caller) {
+    const auto address = reinterpret_cast<std::uintptr_t>(bundle);
+    if (address > UINTPTR_MAX - entryOffset) NotImplemented_nid_no_patch(caller);
+    const void* entry;
+    CopyIn(&entry, reinterpret_cast<const void*>(address + entryOffset), sizeof(entry), savedErrno, caller);
+    const char* name;
+    CopyIn(&name, entry, sizeof(name), savedErrno, caller);
+    return name;
 }
 
 }
@@ -66,14 +78,30 @@ const char* APS5_VABI ures_getLocaleInternal_nid_postfix(const UResourceBundle* 
         return nullptr;
     }
 
-    const auto address = reinterpret_cast<std::uintptr_t>(bundle);
-    if (address > UINTPTR_MAX - Icu68ResourceDataEntryOffset) NotImplemented_nid_no_patch(__func__);
-    const void* entry;
-    CopyIn(&entry, reinterpret_cast<const void*>(address + Icu68ResourceDataEntryOffset), sizeof(entry), savedErrno,
-           __func__);
-    const char* name;
-    CopyIn(&name, entry, sizeof(name), savedErrno, __func__);
-    return name;
+    return ReadLocaleName(bundle, Icu68ResourceDataEntryOffset, savedErrno, __func__);
+}
+
+const char* APS5_VABI ures_getLocaleByType_nid_postfix(
+    const UResourceBundle* bundle, std::int32_t type, std::int32_t* status) {
+    constexpr std::int32_t ActualLocale = 0;
+    constexpr std::int32_t ValidLocale = 1;
+    if (!status) return nullptr;
+    const int savedErrno = errno;
+    std::int32_t currentStatus;
+    CopyIn(&currentStatus, status, sizeof(currentStatus), savedErrno, __func__);
+    if (currentStatus > 0) return nullptr;
+
+    if (bundle && type == ActualLocale)
+        return ReadLocaleName(bundle, Icu68ResourceDataEntryOffset, savedErrno, __func__);
+    if (bundle && type == ValidLocale)
+        return ReadLocaleName(bundle, Icu68ResourceTopLevelEntryOffset, savedErrno, __func__);
+
+    const GuestArena::HostWrite access(status, sizeof(currentStatus));
+    const bool writable = access.Open() && GuestWritable_nid_no_patch(status, sizeof(currentStatus));
+    errno = savedErrno;
+    if (!writable) NotImplemented_nid_no_patch(__func__);
+    CopyOut(status, &IllegalArgument, sizeof(IllegalArgument), savedErrno, __func__);
+    return nullptr;
 }
 
 const char* APS5_VABI ures_getLocale_nid_postfix(const UResourceBundle* bundle, std::int32_t* status) {

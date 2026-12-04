@@ -1,5 +1,7 @@
+#include "../../../tests/GuardedBuffer.hpp"
 #include "prx/libSceIcu/libSceIcu.hpp"
 #include <array>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -126,6 +128,69 @@ void BasicContracts() {
         reinterpret_cast<const UResourceBundle*>(&scalar), reinterpret_cast<const char*>(1), &status) == 0,
         "non-table result");
     Require(status == 2, "non-table status");
+}
+
+void LocaleByType() {
+    static_assert(std::is_same_v<decltype(&ures_getLocaleByType_nid_postfix),
+        const char* (APS5_VABI*)(const UResourceBundle*, std::int32_t, std::int32_t*)>);
+
+    char actualName[] = "root";
+    char validName[] = "en";
+    ResourceEntry actual{};
+    ResourceEntry valid{};
+    actual.name = actualName;
+    valid.name = validName;
+    ResourceBundle bundle{};
+    bundle.data = &actual;
+    bundle.topLevelData = &valid;
+    const auto* guest = reinterpret_cast<const UResourceBundle*>(&bundle);
+    const auto* bad = reinterpret_cast<const UResourceBundle*>(1);
+
+    std::int32_t status = -128;
+    errno = EINVAL;
+    Require(ures_getLocaleByType_nid_postfix(guest, 0, &status) == actualName, "actual locale name");
+    Require(ures_getLocaleByType_nid_postfix(guest, 1, &status) == validName, "valid locale name");
+    Require(status == -128 && errno == EINVAL, "locale lookup preserves warning and errno");
+    Require(ures_getLocaleByType_nid_postfix(bad, 0, nullptr) == nullptr, "absent locale status");
+
+    status = 2;
+    Require(ures_getLocaleByType_nid_postfix(bad, 1, &status) == nullptr, "failing locale status");
+    Require(status == 2, "failing locale status preserved");
+    for (const auto type : {-1, 2, 8}) {
+        status = 0;
+        Require(ures_getLocaleByType_nid_postfix(guest, type, &status) == nullptr, "invalid locale type");
+        Require(status == 1, "invalid locale type status");
+    }
+    status = 0;
+    Require(ures_getLocaleByType_nid_postfix(nullptr, 0, &status) == nullptr, "missing locale bundle");
+    Require(status == 1, "missing locale bundle status");
+
+    status = 0;
+    RequireThrows([&] { ures_getLocaleByType_nid_postfix(bad, 1, &status); }, "unreadable locale bundle");
+    bundle.topLevelData = nullptr;
+    RequireThrows([&] { ures_getLocaleByType_nid_postfix(guest, 1, &status); }, "unreadable locale entry");
+    Require(status == 0, "unreadable locale input preserves status");
+}
+
+void LocaleStatusBoundary() {
+    GuardedBuffer pages;
+    auto* prefix = pages.At<std::uint8_t>(2);
+    auto* boundary = prefix + 2;
+#ifdef _WIN32
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    DWORD previous;
+    Require(VirtualProtect(boundary, info.dwPageSize, PAGE_READONLY, &previous) != 0, "read-only locale status page");
+#else
+    const auto pageSize = sysconf(_SC_PAGESIZE);
+    Require(pageSize > 0, "locale status page size");
+    Require(mprotect(boundary, static_cast<std::size_t>(pageSize), PROT_READ) == 0, "read-only locale status page");
+#endif
+    prefix[0] = 0;
+    prefix[1] = 0;
+    auto* status = reinterpret_cast<std::int32_t*>(prefix);
+    RequireThrows([&] { ures_getLocaleByType_nid_postfix(nullptr, 0, status); }, "partially writable locale status");
+    Require(prefix[0] == 0 && prefix[1] == 0, "failed locale status write preserves prefix");
 }
 
 void Table32AndCounts() {
@@ -354,6 +419,8 @@ void Throws() {
 
 int main() {
     BasicContracts();
+    LocaleByType();
+    LocaleStatusBoundary();
     Table32AndCounts();
     AllResourceTypes();
     TableAndTable16();
