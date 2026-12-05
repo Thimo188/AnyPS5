@@ -10,10 +10,14 @@
 
 #include "prx/libSceIcu/RecoveredSignatures.hpp"
 #include "prx/libc/include/General.hpp"
+#include "prx/libc/include/GuestArena.hpp"
+#include <array>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 
 namespace {
 
@@ -51,7 +55,33 @@ void APS5_VABI ures_close(UResourceBundle* resB) {
 }
 
 void APS5_VABI ures_initStackObject_nid_postfix(UResourceBundle* resB) {
-    std::memset(resB, 0, Icu68ResourceBundleSize);
+    const std::array<std::byte, Icu68ResourceBundleSize> cleared{};
+    const int savedErrno = errno;
+    const bool written = GuestWritable_nid_no_patch(resB, cleared.size()) && GuestCopyOut_nid_no_patch(resB, cleared.data(), cleared.size());
+    errno = savedErrno;
+    if (!written) throw std::invalid_argument(std::string(__func__) + ": unwritable resource bundle");
+}
+
+void APS5_VABI _ZN6icu_6814ResourceBundle13resetIteratorEv_nid_postfix(void* object) {
+    constexpr std::size_t CppResetResourceOffset = 8;
+    constexpr std::size_t CppResetIndexOffset = 188;
+    if (!object) APS5_INVALID_ARG_EX;
+    const int savedErrno = errno;
+    const auto objectAddress = reinterpret_cast<std::uintptr_t>(object);
+    if (objectAddress > UINTPTR_MAX - CppResetResourceOffset) NotImplemented_nid_no_patch(__func__);
+    UResourceBundle* resource = nullptr;
+    CopyIn(&resource, reinterpret_cast<const void*>(objectAddress + CppResetResourceOffset),
+           sizeof(resource), savedErrno, __func__);
+    if (!resource) return;
+    const auto resourceAddress = reinterpret_cast<std::uintptr_t>(resource);
+    if (resourceAddress > UINTPTR_MAX - CppResetIndexOffset) NotImplemented_nid_no_patch(__func__);
+    const std::int32_t index = -1;
+    auto* destination = reinterpret_cast<void*>(resourceAddress + CppResetIndexOffset);
+    const GuestArena::HostWrite access(destination, sizeof(index));
+    const bool writable = access.Open() && GuestWritable_nid_no_patch(destination, sizeof(index));
+    errno = savedErrno;
+    if (!writable) NotImplemented_nid_no_patch(__func__);
+    CopyOut(destination, &index, sizeof(index), savedErrno, __func__);
 }
 
 const char* APS5_VABI ures_getLocaleInternal_nid_postfix(const UResourceBundle* bundle, std::int32_t* status) {
