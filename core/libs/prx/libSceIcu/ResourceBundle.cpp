@@ -10,10 +10,13 @@
 
 #include "prx/libSceIcu/RecoveredSignatures.hpp"
 #include "prx/libc/include/General.hpp"
+#include <array>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 
 namespace {
 
@@ -51,7 +54,11 @@ void APS5_VABI ures_close(UResourceBundle* resB) {
 }
 
 void APS5_VABI ures_initStackObject_nid_postfix(UResourceBundle* resB) {
-    std::memset(resB, 0, Icu68ResourceBundleSize);
+    const std::array<std::byte, Icu68ResourceBundleSize> cleared{};
+    const int savedErrno = errno;
+    const bool written = GuestWritable_nid_no_patch(resB, cleared.size()) && GuestCopyOut_nid_no_patch(resB, cleared.data(), cleared.size());
+    errno = savedErrno;
+    if (!written) throw std::invalid_argument(std::string(__func__) + ": unwritable resource bundle");
 }
 
 const char* APS5_VABI ures_getLocaleInternal_nid_postfix(const UResourceBundle* bundle, std::int32_t* status) {
@@ -78,6 +85,39 @@ const char* APS5_VABI ures_getLocaleInternal_nid_postfix(const UResourceBundle* 
 
 const char* APS5_VABI ures_getLocale_nid_postfix(const UResourceBundle* bundle, std::int32_t* status) {
     return ures_getLocaleInternal_nid_postfix(bundle, status);
+}
+
+std::int32_t APS5_VABI _ZNK6icu_6814ResourceBundle6getIntER10UErrorCode_nid_postfix(
+    const void* object, std::int32_t* status) {
+    constexpr std::uintptr_t cppIntResourceOffset = 8;
+    if (!object) APS5_INVALID_ARG_EX;
+    const int savedErrno = errno;
+    const auto objectAddress = reinterpret_cast<std::uintptr_t>(object);
+    if (objectAddress > UINTPTR_MAX - cppIntResourceOffset) NotImplemented_nid_no_patch(__func__);
+    const UResourceBundle* bundle = nullptr;
+    CopyIn(&bundle, reinterpret_cast<const void*>(objectAddress + cppIntResourceOffset),
+           sizeof(bundle), savedErrno, __func__);
+    if (!status) return -1;
+    std::int32_t currentStatus = 0;
+    CopyIn(&currentStatus, status, sizeof(currentStatus), savedErrno, __func__);
+    if (currentStatus > 0) return -1;
+    if (!bundle) {
+        currentStatus = IllegalArgument;
+        CopyOut(status, &currentStatus, sizeof(currentStatus), savedErrno, __func__);
+        return -1;
+    }
+    const auto bundleAddress = reinterpret_cast<std::uintptr_t>(bundle);
+    if (bundleAddress > UINTPTR_MAX - Icu68ResourceOffset) NotImplemented_nid_no_patch(__func__);
+    std::uint32_t resource = 0;
+    CopyIn(&resource, reinterpret_cast<const void*>(bundleAddress + Icu68ResourceOffset),
+           sizeof(resource), savedErrno, __func__);
+    if ((resource >> TypeShift) != IntegerType) {
+        currentStatus = ResourceTypeMismatch;
+        CopyOut(status, &currentStatus, sizeof(currentStatus), savedErrno, __func__);
+        return -1;
+    }
+    const auto value = resource & ValueMask;
+    return static_cast<std::int32_t>(value & 0x08000000u ? static_cast<std::int64_t>(value) - 0x10000000ll : value);
 }
 
 std::uint32_t APS5_VABI ures_getUInt_nid_postfix(const UResourceBundle* resB, std::int32_t* status) {
