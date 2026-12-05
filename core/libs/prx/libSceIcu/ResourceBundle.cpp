@@ -10,16 +10,21 @@
 
 #include "prx/libSceIcu/RecoveredSignatures.hpp"
 #include "prx/libc/include/General.hpp"
+#include <array>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 
 namespace {
 
 constexpr std::size_t Icu68ResourceBundleSize = 200;
 constexpr std::size_t Icu68ResourceDataEntryOffset = 8;
 constexpr std::size_t Icu68ResourceOffset = 172;
+constexpr std::size_t Icu68CppResourceOffset = 8;
+constexpr std::size_t Icu68ResourceSizeOffset = 192;
 constexpr std::uint32_t IntegerType = 7;
 constexpr std::uint32_t TypeShift = 28;
 constexpr std::uint32_t ValueMask = 0x0fffffff;
@@ -43,6 +48,23 @@ void CopyOut(void* destination, const void* source, std::size_t bytes, int saved
 
 extern "C" {
 
+std::int32_t APS5_VABI _ZNK6icu_6814ResourceBundle7getSizeEv_nid_postfix(const void* object) {
+    if (!object) APS5_INVALID_ARG_EX;
+    const int savedErrno = errno;
+    const auto objectAddress = reinterpret_cast<std::uintptr_t>(object);
+    if (objectAddress > UINTPTR_MAX - Icu68CppResourceOffset) NotImplemented_nid_no_patch(__func__);
+    const UResourceBundle* resource = nullptr;
+    CopyIn(&resource, reinterpret_cast<const void*>(objectAddress + Icu68CppResourceOffset),
+           sizeof(resource), savedErrno, __func__);
+    if (!resource) return 0;
+    const auto resourceAddress = reinterpret_cast<std::uintptr_t>(resource);
+    if (resourceAddress > UINTPTR_MAX - Icu68ResourceSizeOffset) NotImplemented_nid_no_patch(__func__);
+    std::int32_t size = 0;
+    CopyIn(&size, reinterpret_cast<const void*>(resourceAddress + Icu68ResourceSizeOffset),
+           sizeof(size), savedErrno, __func__);
+    return size;
+}
+
 void APS5_VABI ures_close(UResourceBundle* resB) {
     if (!resB) {
         return;
@@ -51,7 +73,11 @@ void APS5_VABI ures_close(UResourceBundle* resB) {
 }
 
 void APS5_VABI ures_initStackObject_nid_postfix(UResourceBundle* resB) {
-    std::memset(resB, 0, Icu68ResourceBundleSize);
+    const std::array<std::byte, Icu68ResourceBundleSize> cleared{};
+    const int savedErrno = errno;
+    const bool written = GuestWritable_nid_no_patch(resB, cleared.size()) && GuestCopyOut_nid_no_patch(resB, cleared.data(), cleared.size());
+    errno = savedErrno;
+    if (!written) throw std::invalid_argument(std::string(__func__) + ": unwritable resource bundle");
 }
 
 const char* APS5_VABI ures_getLocaleInternal_nid_postfix(const UResourceBundle* bundle, std::int32_t* status) {
