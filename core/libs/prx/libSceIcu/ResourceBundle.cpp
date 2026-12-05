@@ -10,10 +10,13 @@
 
 #include "prx/libSceIcu/RecoveredSignatures.hpp"
 #include "prx/libc/include/General.hpp"
+#include <array>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 
 namespace {
 
@@ -51,7 +54,11 @@ void APS5_VABI ures_close(UResourceBundle* resB) {
 }
 
 void APS5_VABI ures_initStackObject_nid_postfix(UResourceBundle* resB) {
-    std::memset(resB, 0, Icu68ResourceBundleSize);
+    const std::array<std::byte, Icu68ResourceBundleSize> cleared{};
+    const int savedErrno = errno;
+    const bool written = GuestWritable_nid_no_patch(resB, cleared.size()) && GuestCopyOut_nid_no_patch(resB, cleared.data(), cleared.size());
+    errno = savedErrno;
+    if (!written) throw std::invalid_argument(std::string(__func__) + ": unwritable resource bundle");
 }
 
 const char* APS5_VABI ures_getLocaleInternal_nid_postfix(const UResourceBundle* bundle, std::int32_t* status) {
@@ -103,6 +110,30 @@ std::uint32_t APS5_VABI ures_getUInt_nid_postfix(const UResourceBundle* resB, st
         return failure;
     }
     return resource & ValueMask;
+}
+
+std::uint32_t APS5_VABI _ZNK6icu_6814ResourceBundle7getUIntER10UErrorCode_nid_postfix(
+    const void* object, std::int32_t* status) {
+    constexpr std::uintptr_t cppUIntResourceOffset = 8;
+    if (!object) APS5_INVALID_ARG_EX;
+    if (!status) return UINT32_MAX;
+    const int savedErrno = errno;
+    std::int32_t incoming = 0;
+    CopyIn(&incoming, status, sizeof(incoming), savedErrno, __func__);
+    if (incoming > 0) return UINT32_MAX;
+
+    const auto address = reinterpret_cast<std::uintptr_t>(object);
+    if (address > UINTPTR_MAX - cppUIntResourceOffset) NotImplemented_nid_no_patch(__func__);
+    const UResourceBundle* resource = nullptr;
+    CopyIn(&resource, reinterpret_cast<const void*>(address + cppUIntResourceOffset),
+           sizeof(resource), savedErrno, __func__);
+    if (reinterpret_cast<std::uintptr_t>(resource) > UINTPTR_MAX - Icu68ResourceOffset) {
+        NotImplemented_nid_no_patch(__func__);
+    }
+    auto outgoing = incoming;
+    const auto result = ures_getUInt_nid_postfix(resource, &outgoing);
+    if (outgoing != incoming) CopyOut(status, &outgoing, sizeof(outgoing), savedErrno, __func__);
+    return result;
 }
 
 }
