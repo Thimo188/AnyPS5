@@ -1088,7 +1088,7 @@ int APS5_VABI _ZN3WTF6String24numberToStringFixedWidthEdj();
 int APS5_VABI _ZN3WTF6String28numberToStringFixedPrecisionEdjNS_29TrailingZerosTruncatingPolicyE();
 int APS5_VABI _ZN3WTF6String28numberToStringFixedPrecisionEfjNS_29TrailingZerosTruncatingPolicyE();
 NKWebKit::WtfAbi::String APS5_VABI _ZN3WTF6String6numberEd(double value);
-int APS5_VABI _ZN3WTF6String6numberEf();
+NKWebKit::WtfAbi::String APS5_VABI _ZN3WTF6String6numberEf(float value);
 int APS5_VABI _ZN3WTF6Thread14changePriorityEi();
 int APS5_VABI _ZN3WTF6Thread17waitForCompletionEv();
 int APS5_VABI _ZN3WTF6Thread20initializeCurrentTLSEv();
