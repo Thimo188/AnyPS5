@@ -161,8 +161,6 @@
 #include "prx/libSceNKWebKit/include/SQLiteExports.hpp"
 #include "prx/libSceNKWebKit/include/SQLiteFileSystemDatabaseExports.hpp"
 #include "prx/libSceNKWebKit/include/DisplayListDrawGlyphsExports.hpp"
-#include "prx/libSceNKWebKit/include/LineIntersectionExports.hpp"
-#include "prx/libSceNKWebKit/include/RectMapExports.hpp"
 #include "prx/libSceNKWebKit/include/FloatRectFitFourExports.hpp"
 #include "prx/libSceNKWebKit/include/FloatRectFitThreeExports.hpp"
 #include "prx/libSceNKWebKit/include/FloatRectFitTwoExports.hpp"
